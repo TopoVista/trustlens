@@ -144,7 +144,7 @@ class HybridKnowledgeRetriever:
             final_score = base_score + keyword_boost
 
             if apply_authority_weighting:
-                if authority == "HIGH":
+                if authority in {"HIGH","OFFICIAL"}:
                     final_score *= 1.15
                 elif authority == "LOW":
                     final_score *= 0.85
@@ -155,6 +155,7 @@ class HybridKnowledgeRetriever:
                 "document_title": doc.get("title", "Untitled"),
                 "filename": doc.get("filename", ""),
                 "authority_level": authority,
+                "document_sha256": doc.get("content_hash"),
                 "text": chunk["text"],
                 "location_info": chunk.get("location_info", ""),
                 "score": round(final_score, 4)

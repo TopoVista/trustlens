@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useAuth, useUser } from '@clerk/clerk-react';
 import {
   Activity, AlertCircle, ArrowUpRight, Compass, FileText, GitBranch,
@@ -16,6 +16,7 @@ import SemanticRulesManager from './components/SemanticRulesManager.jsx';
 import IngestionModal from './components/IngestionModal.jsx';
 import ArchitectureModal from './components/ArchitectureModal.jsx';
 import Footer from './components/Footer.jsx';
+import PublicSamplePanel from './components/PublicSamplePanel.jsx';
 import GuideChat from './components/guide/GuideChat.jsx';
 import {
   addWorkspaceRule, checkHealth, createWorkspace, getUserStorageInfo,
@@ -63,11 +64,22 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
   const [activeView, setActiveView] = useState(viewFromLocation);
   const [isIngestOpen, setIsIngestOpen] = useState(false);
   const [isArchitectureOpen, setIsArchitectureOpen] = useState(false);
-  const [isHealthy, setIsHealthy] = useState(true);
+  const [isHealthy, setIsHealthy] = useState(null);
   const [isQuerying, setIsQuerying] = useState(false);
   const [pipelineStatus, setPipelineStatus] = useState(null);
   const [queryResult, setQueryResult] = useState(null);
   const [errorMessage, setErrorMessage] = useState(null);
+  const [showSample,setShowSample] = useState(false);
+  const canUsePrivate = !isClerkConfigured || Boolean(isAuthReady && clerkUser?.id);
+  const ownerKey=isClerkConfigured ? clerkUser?.id : 'default_user';
+  const [loadedOwner,setLoadedOwner]=useState(null);
+  const isCurrentOwner=canUsePrivate && loadedOwner===ownerKey;
+  const safeWorkspace=isCurrentOwner ? activeWorkspace : null;
+  const generation = useRef(0);
+  const ownerRef=useRef(clerkUser?.id || null);
+  const activeIdRef=useRef(null);
+  ownerRef.current=clerkUser?.id||null;
+  activeIdRef.current=activeWorkspace?.id||null;
 
   useEffect(() => {
     const syncView = () => setActiveView(viewFromLocation());
@@ -78,6 +90,12 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
   useEffect(() => {
     if (isClerkConfigured && !isAuthReady) return undefined;
     if (isClerkConfigured && !clerkUser?.id) {
+      generation.current++;
+      setAuthContext(null, null);
+      setQueryResult(null);
+      setGraphData({nodes:[],edges:[],stats:{}});
+      setHealthData(null);setRules([]);setTimelineData([]);setDiscoveries([]);setEntitiesData(null);
+      setErrorMessage(null);setIsIngestOpen(false);setIsQuerying(false);setPipelineStatus(null);
       setWorkspaces([]);
       setActiveWorkspace(null);
       setWorkspaceDocuments([]);
@@ -85,6 +103,9 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
       return undefined;
     }
 
+    setLoadedOwner(null);setWorkspaces([]);setActiveWorkspace(null);
+    setQueryResult(null);setWorkspaceDocuments([]);setHealthData(null);setGraphData({nodes:[],edges:[],stats:{}});
+    setEntitiesData(null);setTimelineData([]);setRules([]);setDiscoveries([]);setStorageStats(null);
     let cancelled = false;
     const isCurrent = () => !cancelled;
     setAuthContext(clerkUser?.id || 'default_user', getToken);
@@ -95,9 +116,10 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
   }, [clerkUser?.id, isClerkConfigured, isAuthReady]);
 
   const refreshStorageStats = async (isCurrent = () => true) => {
+    const owner=ownerRef.current;
     try {
       const stats = await getUserStorageInfo();
-      if (isCurrent()) setStorageStats(stats);
+      if (isCurrent() && owner===ownerRef.current) setStorageStats(stats);
     } catch (err) {
       console.error('Failed to load user storage stats:', err);
     }
@@ -107,6 +129,7 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
     try {
       const list = await listWorkspaces();
       if (!isCurrent()) return;
+      setLoadedOwner(ownerKey);
       setWorkspaces(list);
       setActiveWorkspace(list[0] || null);
     } catch (err) {
@@ -118,10 +141,17 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
   };
 
   useEffect(() => {
-    if (activeWorkspace?.id) refreshWorkspaceData(activeWorkspace.id);
+    generation.current++;
+    setQueryResult(null);setGraphData({nodes:[],edges:[],stats:{}});setWorkspaceDocuments([]);
+    setHealthData(null);setRules([]);setTimelineData([]);setDiscoveries([]);setEntitiesData(null);
+    setIsQuerying(false);setPipelineStatus(null);setErrorMessage(null);
+    if (activeWorkspace?.id && canUsePrivate) refreshWorkspaceData(activeWorkspace.id);
   }, [activeWorkspace?.id]);
 
   const refreshWorkspaceData = async (workspaceId) => {
+    if(!canUsePrivate || workspaceId!==activeIdRef.current) return;
+    const stamp=generation.current, owner=ownerRef.current;
+    const current=()=>stamp===generation.current && owner===ownerRef.current && workspaceId===activeIdRef.current;
     try {
       setGraphLoading(true);
       const [health, discoveryResult, entities, timeline, workspaceRules, documents, graph] = await Promise.all([
@@ -133,6 +163,7 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
         getWorkspaceDocuments(workspaceId).catch(() => []),
         getWorkspaceGraph(workspaceId).catch(() => null)
       ]);
+      if(!current())return;
       setHealthData(health);
       setDiscoveries(discoveryResult?.discoveries || []);
       setEntitiesData(entities);
@@ -144,15 +175,18 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
       refreshStorageStats();
     } catch (err) {
       console.error('Error refreshing workspace data:', err);
-      setGraphError(true);
+      if(current())setGraphError(true);
     } finally {
-      setGraphLoading(false);
+      if(current())setGraphLoading(false);
     }
   };
 
   const handleCreateWorkspace = async (name, description) => {
+    if(!canUsePrivate)return;
     try {
+      const owner=ownerRef.current;
       const workspace = await createWorkspace(name, description);
+      if(owner!==ownerRef.current)return;
       setWorkspaces((current) => [...current, workspace]);
       setActiveWorkspace(workspace);
       refreshStorageStats();
@@ -163,7 +197,7 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
   };
 
   const handleIngestDocument = async (document) => {
-    if (!activeWorkspace?.id) return;
+    if (!safeWorkspace?.id) return;
     setErrorMessage(null);
     try {
       const result = await uploadDocument(activeWorkspace.id, document);
@@ -178,7 +212,7 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
   };
 
   const handleAddRule = async (rule) => {
-    if (!activeWorkspace?.id) return;
+    if (!safeWorkspace?.id) return;
     const result = await addWorkspaceRule(activeWorkspace.id, rule);
     await refreshWorkspaceData(activeWorkspace.id);
     return result;
@@ -194,7 +228,9 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
   };
 
   const handleRunQuery = async (queryText) => {
-    if (!activeWorkspace?.id || isQuerying) return;
+    if (!safeWorkspace?.id || isQuerying || !canUsePrivate) return;
+    const workspaceId=activeWorkspace.id, stamp=generation.current, owner=ownerRef.current;
+    const current=()=>stamp===generation.current&&owner===ownerRef.current&&workspaceId===activeIdRef.current;
     setErrorMessage(null);
     setIsQuerying(true);
     setPipelineStatus('Preparing the verification path.');
@@ -202,16 +238,16 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
       const result = await queryKnowledgeStream(
         activeWorkspace.id,
         queryText,
-        setPipelineStatus
+        message=>{if(current())setPipelineStatus(message);}
       );
+      if(!current())return;
       setQueryResult(result);
       navigateView('query');
     } catch (err) {
       console.error('Knowledge query failed:', err);
-      setErrorMessage(err.message || 'Execution error during multi-agent analysis.');
+      if(current())setErrorMessage(err.message || 'Evidence review failed.');
     } finally {
-      setIsQuerying(false);
-      setPipelineStatus(null);
+      if(current()){setIsQuerying(false);setPipelineStatus(null);}
     }
   };
 
@@ -234,7 +270,7 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
   };
 
   const handleGuideAction = (action) => {
-    if (action === 'openIngest') setIsIngestOpen(true);
+    if (action === 'openIngest' && safeWorkspace) setIsIngestOpen(true);
     if (action === 'navigateQuery') navigateView('query');
     if (action === 'navigateDocuments') navigateView('documents');
     if (action === 'navigateGraph') navigateView('graph');
@@ -244,13 +280,14 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
   return (
     <div className="app-shell flex flex-col bg-trust-bg selection:bg-trust-accent/30 selection:text-white">
       <KnowledgeHeader
-        workspaces={workspaces}
-        activeWorkspace={activeWorkspace}
+        workspaces={isCurrentOwner ? workspaces : []}
+        activeWorkspace={safeWorkspace}
         onSelectWorkspace={setActiveWorkspace}
         onCreateWorkspace={handleCreateWorkspace}
-        onOpenIngest={() => setIsIngestOpen(true)}
-        healthData={healthData}
-        storageStats={storageStats}
+        canUsePrivate={canUsePrivate}
+        onOpenIngest={() => {if(safeWorkspace)setIsIngestOpen(true);}}
+        healthData={isCurrentOwner ? healthData : null}
+        storageStats={isCurrentOwner ? storageStats : null}
         isHealthy={isHealthy}
         isClerkConfigured={isClerkConfigured}
         onRefresh={() => {
@@ -270,7 +307,8 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
                 <h1 className="tl-hero-title">Answers you can <em>trace</em> to the record.</h1>
                 <p className="tl-hero-description">Bring in your working documents, ask a precise question, and review the evidence that supports—or limits—the answer.</p>
                 <div className="mt-7 flex flex-wrap gap-3">
-                  <button data-guide-id="add-source" onClick={() => setIsIngestOpen(true)} className="tl-primary inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold">Add source material <ArrowUpRight className="h-4 w-4" /></button>
+                  <button disabled={!safeWorkspace} data-guide-id="add-source" onClick={() => setIsIngestOpen(true)} className="tl-primary inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold">Add source material <ArrowUpRight className="h-4 w-4" /></button>
+                  <button onClick={()=>setShowSample(v=>!v)} className="tl-secondary inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold" aria-expanded={showSample}>Try a synthetic sample <ArrowUpRight className="h-4 w-4"/></button>
                   <button onClick={() => setIsArchitectureOpen(true)} className="tl-secondary inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold">How it works <Compass className="h-4 w-4 tl-status" /></button>
                 </div>
               </div>
@@ -282,38 +320,41 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
             </section>
           )}
 
+          {activeView==='query' && showSample && <PublicSamplePanel/>}
+          {activeView==='query'&&!canUsePrivate && <div className="mt-5 rounded-xl border border-[var(--tl-line-300)] p-4 text-sm" role="status">Sign in to access or create a private workspace. The synthetic sample above needs no account.</div>}
           {errorMessage && <div className="mt-5 flex items-start gap-3 rounded-[18px] border border-trust-red/25 bg-trust-red-bg px-4 py-3 text-xs text-[#7c302b]"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><div><span className="font-bold">Action needed.</span> {errorMessage}</div></div>}
 
           <section key={activeView} className="tl-page">
             <div className="tl-workspace-bar">
               <div>
                 <div className="editorial-kicker tl-status">{activeView === 'query' ? 'Evidence desk' : 'Workspace'}</div>
-                <h2 className="mt-2 text-2xl font-semibold tracking-[-.055em] text-[#28251f]">{activeView === 'query' ? activeWorkspace?.name || 'Preparing your workspace' : VIEWS.find((view) => view.id === activeView)?.label}</h2>
-                <p className="mt-1 text-xs text-trust-muted">{activeView === 'query' ? 'Ask the record and inspect the result without leaving the evidence.' : activeWorkspace?.name || 'Your evidence workspace'}</p>
+                <h2 className="mt-2 text-2xl font-semibold tracking-[-.055em] text-[#28251f]">{activeView === 'query' ? safeWorkspace?.name || (canUsePrivate ? 'Choose or create a workspace' : 'Sign in for private workspaces') : VIEWS.find((view) => view.id === activeView)?.label}</h2>
+                <p className="mt-1 text-xs text-trust-muted">{activeView === 'query' ? 'Ask the record and inspect the result without leaving the evidence.' : safeWorkspace?.name || 'Your evidence workspace'}</p>
               </div>
               <div className="flex flex-wrap gap-2 text-[10px] font-mono">
-                <span className="tl-pill inline-flex items-center gap-1.5 px-3 py-1.5"><FileText className="h-3 w-3 tl-status" />{workspaceDocuments.length} sources</span>
-                <span className="tl-pill inline-flex items-center gap-1.5 px-3 py-1.5"><HardDrive className="h-3 w-3 tl-status" />{storageStats?.durable ? 'durable' : 'workspace'} storage</span>
+                <span className="tl-pill inline-flex items-center gap-1.5 px-3 py-1.5"><FileText className="h-3 w-3 tl-status" />{isCurrentOwner ? workspaceDocuments.length : 0} sources</span>
+                <span className="tl-pill inline-flex items-center gap-1.5 px-3 py-1.5"><HardDrive className="h-3 w-3 tl-status" />{isCurrentOwner&&storageStats?.durable ? 'durable' : isCurrentOwner?'workspace':'private'} storage</span>
               </div>
             </div>
             <nav aria-label="Workspace pages" className="tl-tab-row border-y border-[var(--tl-line-300)]">
-              {VIEWS.map(({ id, label, icon: Icon }) => <button key={id} data-guide-id={`nav-${id}`} onClick={() => navigateView(id)} className={`tl-tab ${activeView === id ? 'is-active' : ''}`}><Icon className="h-3.5 w-3.5" />{label}{id === 'documents' ? ` (${workspaceDocuments.length})` : ''}</button>)}
+              {VIEWS.map(({ id, label, icon: Icon }) => <button key={id} data-guide-id={`nav-${id}`} onClick={() => navigateView(id)} className={`tl-tab ${activeView === id ? 'is-active' : ''}`}><Icon className="h-3.5 w-3.5" />{label}{id === 'documents' ? ` (${isCurrentOwner ? workspaceDocuments.length : 0})` : ''}</button>)}
             </nav>
             <div className="mt-4 tl-panel overflow-hidden">
-              {activeView === 'query' && <><QueryConsole onRunQuery={handleRunQuery} isLoading={isQuerying} progressMessage={pipelineStatus} activeWorkspace={activeWorkspace} /><SpecialistCanvas isExecuting={isQuerying} activePlanTrace={queryResult?.plan_trace || []} intent={queryResult?.intent} latencyMs={queryResult?.latency_ms} /><AnswerContractPanel data={queryResult} onFocusGraph={handleFocusGraphClaim} /></>}
-              {activeView === 'documents' && <DocumentLibrary documents={workspaceDocuments} activeWorkspace={activeWorkspace} />}
-              {activeView === 'health' && <HealthAuditDashboard healthData={healthData} discoveries={discoveries} activeWorkspace={activeWorkspace} />}
-              {activeView === 'graph' && <KnowledgeMap workspace={activeWorkspace} graph={graphData} graphLoading={graphLoading} graphError={graphError} timelineData={timelineData} entitiesData={entitiesData} focusNodeId={graphFocusNodeId} onFocusHandled={() => setGraphFocusNodeId(null)} onAskNode={handleAskGraphNode} />}
-              {activeView === 'rules' && <SemanticRulesManager rules={rules} onAddRule={handleAddRule} activeWorkspace={activeWorkspace} />}
+              {!isCurrentOwner && <p className="p-5 text-sm text-[#6d665d]">Private evidence is available after the current account has loaded.</p>}
+              {isCurrentOwner && activeView === 'query' && <><QueryConsole onRunQuery={handleRunQuery} isLoading={isQuerying} progressMessage={pipelineStatus} activeWorkspace={activeWorkspace} /><SpecialistCanvas isExecuting={isQuerying} activePlanTrace={queryResult?.plan_trace || []} intent={queryResult?.intent} latencyMs={queryResult?.latency_ms} /><AnswerContractPanel data={queryResult} onFocusGraph={handleFocusGraphClaim} /></>}
+              {isCurrentOwner && activeView === 'documents' && <DocumentLibrary documents={workspaceDocuments} activeWorkspace={activeWorkspace} />}
+              {isCurrentOwner && activeView === 'health' && <HealthAuditDashboard healthData={healthData} discoveries={discoveries} activeWorkspace={activeWorkspace} />}
+              {isCurrentOwner && activeView === 'graph' && <KnowledgeMap workspace={activeWorkspace} graph={graphData} graphLoading={graphLoading} graphError={graphError} timelineData={timelineData} entitiesData={entitiesData} focusNodeId={graphFocusNodeId} onFocusHandled={() => setGraphFocusNodeId(null)} onAskNode={handleAskGraphNode} />}
+              {isCurrentOwner && activeView === 'rules' && <SemanticRulesManager rules={rules} onAddRule={handleAddRule} activeWorkspace={activeWorkspace} />}
             </div>
           </section>
         </div>
       </main>
 
-      <IngestionModal isOpen={isIngestOpen} onClose={() => setIsIngestOpen(false)} onIngest={handleIngestDocument} activeWorkspace={activeWorkspace} />
+      <IngestionModal isOpen={isIngestOpen} onClose={() => setIsIngestOpen(false)} onIngest={handleIngestDocument} activeWorkspace={safeWorkspace} />
       <ArchitectureModal isOpen={isArchitectureOpen} onClose={() => setIsArchitectureOpen(false)} />
       <Footer />
-      <GuideChat context={{ view: activeView, documents: workspaceDocuments.length, hasGraph: graphData.nodes.length > 0 }} onAction={handleGuideAction} />
+      <GuideChat context={{ view: activeView, documents: isCurrentOwner ? workspaceDocuments.length : 0, hasGraph: isCurrentOwner && graphData.nodes.length > 0 }} onAction={handleGuideAction} />
     </div>
   );
 }

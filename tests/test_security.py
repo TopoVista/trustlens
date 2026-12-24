@@ -232,14 +232,8 @@ def test_enforce_ownership_helper_rejects_foreign_owner(tmp_path):
         enforce_workspace_ownership(AuthUser(user_id="alpha"), "ws_missing", repo)
 
 
-def test_enforce_ownership_helper_backfills_legacy_workspaces(tmp_path):
-    """Legacy workspaces without an owner are accessible to the checking user.
-
-    Legacy rows created before the owner_user_id migration have a NULL owner.
-    The enforcement helper treats NULL owner as owned by the first caller so
-    existing deployments are not locked out, while NEW workspaces always carry
-    an explicit owner.
-    """
+def test_enforce_ownership_helper_rejects_ownerless_legacy_workspaces(tmp_path):
+    """Ownerless legacy rows must be migrated by an administrator, not claimed by a caller."""
     from app.knowledge.db import ensure_schema
     from app.knowledge.repository import KnowledgeRepository
 
@@ -248,6 +242,21 @@ def test_enforce_ownership_helper_backfills_legacy_workspaces(tmp_path):
     repo = KnowledgeRepository(db_path=db_path)
     ws = repo.create_workspace("Legacy ws")  # no owner_user_id (legacy call path)
 
-    # No owner -> allowed for the checking user
-    enforce_workspace_ownership(AuthUser(user_id="alpha"), ws["id"], repo)
+    with pytest.raises(WorkspaceOwnershipError):
+        enforce_workspace_ownership(AuthUser(user_id="alpha"), ws["id"], repo)
         
+
+@pytest.mark.parametrize("subject",["", "alpha.dot", "a"*65])
+def test_reject_colliding_or_empty_subject(prod_mode,subject):
+    assert client.get("/api/workspaces",headers={"Authorization":"Bearer "+_make_token(_valid_payload(subject))}).status_code==401
+
+def test_verified_jwt_direct_and_stream_scope(prod_mode):
+    owner={"Authorization":"Bearer "+_make_token(_valid_payload("owner_alpha"))}
+    other={"Authorization":"Bearer "+_make_token(_valid_payload("owner_beta"))}
+    ws=client.post("/api/workspaces",headers=owner,json={"name":"Synthetic JWT case"}).json()["id"]
+    url=f"/api/workspaces/{ws}/query"
+    question={"query":"Unknown Orion budget"}
+    assert client.post(url,headers=owner,json=question).status_code==200
+    assert client.post(url+"/stream",headers=owner,json=question).status_code==200
+    assert client.post(url,headers=other,json=question).status_code==404
+    assert client.post(url+"/stream",headers=other,json=question).status_code==404

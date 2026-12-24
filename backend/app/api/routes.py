@@ -4,7 +4,7 @@ import json
 import sys
 import logging
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException, Depends, Query
+from fastapi import APIRouter, HTTPException, Depends, Query, status
 from fastapi.responses import StreamingResponse
 from app.api.auth import AuthUser, enforce_workspace_ownership, get_current_user, get_current_user_context
 from app.knowledge.user_storage import UserKnowledgeContext, get_user_storage_stats
@@ -142,6 +142,39 @@ def memory_health():
         body["status"] = "ok" if (rss is None or rss < limit * 0.85) else "warning"
     return body
 
+
+# Public, deterministic demo: fixed invented data only. No workspace,
+# database, authentication context or model invocation is involved.
+_DEMO_SOURCE_ROWS = [
+    {"document_id":"demo-official","chunk_id":"demo-official-1","document_title":"Official memo (synthetic)",
+     "filename":"demo-official.txt","authority_level":"OFFICIAL","location_info":"Paragraph 1",
+     "text":"Atlas delivery deadline is 22 February 2027. Approved budget is USD 95,000.","score":1.0},
+    {"document_id":"demo-draft","chunk_id":"demo-draft-1","document_title":"Working draft (synthetic)",
+     "filename":"demo-draft.txt","authority_level":"MEDIUM","location_info":"Paragraph 1",
+     "text":"Atlas delivery deadline is 15 February 2027. Proposed budget is USD 120,000.","score":1.0},
+]
+_DEMO_CASES = {
+    "review":"What is the reported Atlas delivery deadline? What is the approved budget? Is there a conflict between sources? Is actual implementation status known?",
+    "missing":"Is Atlas actually implemented?",
+    "unrelated":"What is the capital of Mars?",
+}
+
+@router.get("/api/demo/{case}", response_model=KnowledgeQueryResponse)
+def demo_public_case(case: str):
+    from app.knowledge.answer_evidence import evidence_answer
+    from app.knowledge.review_receipt import build_receipt, sha
+    import time
+    if case not in _DEMO_CASES:
+        raise HTTPException(status_code=404, detail="Unknown synthetic demo case.")
+    start=time.perf_counter()
+    query=_DEMO_CASES[case]
+    rows=[{**row,"document_sha256":sha(row["text"])} for row in _DEMO_SOURCE_ROWS]
+    result=evidence_answer(query,rows)
+    result["review_receipt"]=build_receipt(query,rows,result,scope="PUBLIC_SYNTHETIC")
+    return {"query":query,"intent":"SYNTHETIC_DEMO",**result,
+            "related_knowledge":{"demo":True},
+            "plan_trace":["Reviewed fixed synthetic source passages; no workspace storage or model calls."],
+            "latency_ms":round((time.perf_counter()-start)*1000,1)}
 
 # --- Personal Knowledge Intelligence Endpoints (Strict Per-User Hard Disk Isolation) ---
 
@@ -363,7 +396,7 @@ async def query_workspace(
         logger.error("Workspace query error: %s", e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Knowledge query failed: {str(e)}"
+            detail="Knowledge query failed."
         )
 
 

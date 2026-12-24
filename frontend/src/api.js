@@ -261,3 +261,11 @@ export async function checkHealth() {
     return false;
   }
 }
+
+// No auth header or persisted workspace is involved in the fixed synthetic demo.
+export async function getPublicDemoCase(caseId, signal) {
+  if (!["review","missing","unrelated"].includes(caseId)) throw new Error("Unknown demo case");
+  const response = await fetch(`${API_BASE}/api/demo/${caseId}`, { signal, credentials: "omit" });
+  if (!response.ok) throw new Error("The sample service is unavailable. Please retry.");
+  return response.json();
+}
