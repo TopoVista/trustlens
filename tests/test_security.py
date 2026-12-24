@@ -369,3 +369,58 @@ def test_jwks_error_backoff(prod_mode,monkeypatch):
     assert client.get("/api/workspaces",headers=hdr).status_code==401
     assert client.get("/api/workspaces",headers=hdr).status_code==401
     assert calls==[False]
+
+
+def test_auth_diagnostics_bounded_static_categories_without_sensitive_output(prod_mode,monkeypatch,caplog):
+    monkeypatch.setattr(auth_mod,"_auth_diagnostic_after",{})
+    monkeypatch.setattr(auth_mod,"monotonic",lambda:100.0)
+    token=_make_token({**_valid_payload(),"azp":"https://private-origin.example.test"})
+    headers={"Authorization":"Bearer "+token}
+    with caplog.at_level("WARNING",logger="trustlens.auth"):
+        for _ in range(3):
+            response=client.get("/api/workspaces",headers=headers)
+            assert response.status_code==401 and response.json()["detail"]=="Invalid or expired token."
+        auth_mod._auth_diagnostic("arbitrary-sensitive-value")
+        auth_mod._auth_diagnostic("different-arbitrary-sensitive-value")
+    messages=[r.getMessage() for r in caplog.records if r.name=="trustlens.auth"]
+    assert messages==["JWT request refused; category=AUTHORIZED_PARTY_MISMATCH","JWT request refused; category=JWT_VALIDATION_OTHER"]
+    assert token not in caplog.text and "private-origin" not in caplog.text and "arbitrary-sensitive-value" not in caplog.text
+    assert len(auth_mod._auth_diagnostic_after)<=len(auth_mod._AUTH_DIAGNOSTIC_REASONS)
+
+
+def test_auth_diagnostics_issuer_audience_expiry_signature_and_configuration_fail_closed(prod_mode,monkeypatch,caplog):
+    monkeypatch.setattr(auth_mod,"_auth_diagnostic_after",{})
+    scenarios=[
+        ({**_valid_payload(),"iss":"https://incorrect.example.test"},SECRET,"ISSUER_MISMATCH"),
+        ({**_valid_payload(),"aud":"unexpected"},SECRET,"AUDIENCE_MISMATCH"),
+        ({**_valid_payload(),"exp":int(time.time())-60},SECRET,"TOKEN_EXPIRED"),
+        (_valid_payload(),OTHER_SECRET,"PINNED_SIGNATURE_INVALID"),
+        ({key:value for key,value in _valid_payload().items() if key!="sid"},SECRET,"REQUIRED_CLAIM_MISSING"),
+    ]
+    with caplog.at_level("WARNING",logger="trustlens.auth"):
+        for payload,key,reason in scenarios:
+            token=_make_token(payload,secret=key)
+            response=client.get("/api/workspaces",headers={"Authorization":"Bearer "+token})
+            assert response.status_code==401 and reason in caplog.text and token not in caplog.text
+        monkeypatch.setattr(auth_mod,"JWT_AUTHORIZED_PARTIES","")
+        response=client.get("/api/workspaces",headers={"Authorization":"Bearer "+_make_token(_valid_payload())})
+        assert response.status_code==401 and "CONFIG_INVALID" in caplog.text
+
+
+def test_diagnostic_distinguishes_pinned_key_and_jwks_unavailability(prod_mode,monkeypatch,caplog):
+    monkeypatch.setattr(auth_mod,"_auth_diagnostic_after",{})
+    monkeypatch.setattr(auth_mod,"JWT_SECRET","synthetic-invalid-public-key")
+    token=_make_token(_valid_payload())
+    with caplog.at_level("WARNING",logger="trustlens.auth"):
+        assert client.get("/api/workspaces",headers={"Authorization":"Bearer "+token}).status_code==401
+        assert "PINNED_KEY_INVALID" in caplog.text
+        monkeypatch.setattr(auth_mod,"JWT_SECRET","")
+        monkeypatch.setattr(auth_mod,"_jwks_retry_after",{})
+        class Offline:
+            def get_jwk_set(self,refresh=False):
+                raise OSError("sensitive-synthetic-jwks-error")
+        monkeypatch.setattr(auth_mod,"_jwks_client",lambda issuer:Offline())
+        for _ in range(2):
+            assert client.get("/api/workspaces",headers={"Authorization":"Bearer "+token}).status_code==401
+        assert "JWKS_FETCH_UNAVAILABLE" in caplog.text and "JWKS_BACKOFF" in caplog.text
+        assert "synthetic-invalid-public-key" not in caplog.text and "sensitive-synthetic-jwks-error" not in caplog.text

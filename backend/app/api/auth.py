@@ -52,6 +52,46 @@ ALLOWED_ALGORITHMS = ["RS256"]
 _jwks_lock = Lock()
 _jwks_retry_after = {}
 
+# Operator-only coarse diagnostics. Never include token bytes, claims, keys,
+# issuer/party values, URLs, request identifiers or exception messages.
+_AUTH_DIAGNOSTIC_INTERVAL = 60.0
+_AUTH_DIAGNOSTIC_REASONS = frozenset({
+    "CONFIG_INVALID", "TOKEN_INPUT_INVALID", "TOKEN_HEADER_INVALID",
+    "JWKS_FETCH_UNAVAILABLE", "JWKS_BACKOFF", "JWKS_KEY_UNAVAILABLE",
+    "VERIFICATION_KEY_UNAVAILABLE", "PINNED_KEY_INVALID", "SIGNATURE_INVALID", "PINNED_SIGNATURE_INVALID",
+    "ISSUER_MISMATCH", "AUDIENCE_MISMATCH", "REQUIRED_CLAIM_MISSING",
+    "TOKEN_EXPIRED", "TOKEN_TIME_INVALID", "TOKEN_PARSE_INVALID",
+    "AUTHORIZED_PARTY_MISMATCH", "SESSION_PENDING", "SESSION_ID_INVALID",
+    "IDENTITY_SUBJECT_INVALID", "TOKEN_ABSENT", "JWT_VALIDATION_OTHER",
+})
+_auth_diagnostic_lock = Lock()
+_auth_diagnostic_after = {}
+
+def _auth_diagnostic(reason: str) -> None:
+    if reason not in _AUTH_DIAGNOSTIC_REASONS:
+        reason = "JWT_VALIDATION_OTHER"
+    now = monotonic()
+    with _auth_diagnostic_lock:
+        if now < _auth_diagnostic_after.get(reason, 0):
+            return
+        _auth_diagnostic_after[reason] = now + _AUTH_DIAGNOSTIC_INTERVAL
+    logger.warning("JWT request refused; category=%s", reason)
+
+def _jwt_failure_category(exc: Exception) -> str:
+    # Fixed library exception names only, never exception contents.
+    return {
+        "ExpiredSignatureError": "TOKEN_EXPIRED",
+        "ImmatureSignatureError": "TOKEN_TIME_INVALID",
+        "InvalidIssuedAtError": "TOKEN_TIME_INVALID",
+        "InvalidIssuerError": "ISSUER_MISMATCH",
+        "InvalidAudienceError": "AUDIENCE_MISMATCH",
+        "MissingRequiredClaimError": "REQUIRED_CLAIM_MISSING",
+        "InvalidSignatureError": "PINNED_SIGNATURE_INVALID" if JWT_SECRET else "SIGNATURE_INVALID",
+        "InvalidKeyError": "PINNED_KEY_INVALID" if JWT_SECRET else "VERIFICATION_KEY_UNAVAILABLE",
+        "DecodeError": "TOKEN_PARSE_INVALID",
+        "InvalidAlgorithmError": "TOKEN_HEADER_INVALID",
+    }.get(type(exc).__name__, "JWT_VALIDATION_OTHER")
+
 @lru_cache(maxsize=2)
 def _jwks_client(issuer: str):
     import jwt
@@ -84,6 +124,7 @@ def _get_verification_key(issuer: str, kid: str):
     # iss/jku/x5u; don't refresh per unknown kid (avoids request amplification).
     with _jwks_lock:
         if monotonic() < _jwks_retry_after.get(issuer,0):
+            _auth_diagnostic("JWKS_BACKOFF")
             return None
         try:
             keyset=_jwks_client(issuer).get_jwk_set(refresh=False)
@@ -91,10 +132,12 @@ def _get_verification_key(issuer: str, kid: str):
             # On upstream outage, don't amplify arbitrary invalid-token traffic
             # into repeated network requests on every API call.
             _jwks_retry_after[issuer]=monotonic()+30
+            _auth_diagnostic("JWKS_FETCH_UNAVAILABLE")
             return None
     matches=[key for key in keyset.keys if key.key_id==kid and key.algorithm_name=="RS256"
              and key.public_key_use in ("sig",None)]
     if len(matches)!=1:
+        _auth_diagnostic("JWKS_KEY_UNAVAILABLE")
         return None
     return matches[0].key
 
@@ -129,9 +172,10 @@ def _verify_jwt(token: str) -> Optional[dict]:
     """Verify Clerk session JWT against trusted configuration; no header fallback."""
     config=_trusted_config()
     if not config:
-        logger.warning("Production JWT verifier requires configured issuer and authorized parties.")
+        _auth_diagnostic("CONFIG_INVALID")
         return None
     if not isinstance(token,str) or len(token)>16384:
+        _auth_diagnostic("TOKEN_INPUT_INVALID")
         return None
     issuer,parties=config
     try:
@@ -139,31 +183,37 @@ def _verify_jwt(token: str) -> Optional[dict]:
         header=jwt.get_unverified_header(token)
         kid=header.get("kid")
         if header.get("alg")!="RS256" or header.get("typ")!="JWT":
+            _auth_diagnostic("TOKEN_HEADER_INVALID")
             return None
         if not isinstance(kid,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}",kid):
+            _auth_diagnostic("TOKEN_HEADER_INVALID")
             return None
         # Ignore all token-supplied key URLs or embedded keys, explicitly
         # reject rather than ever use them.
         if any(k in header for k in ("jku","x5u","jwk","x5c")):
+            _auth_diagnostic("TOKEN_HEADER_INVALID")
             return None
         key=_get_verification_key(issuer,kid)
         if key is None:
+            _auth_diagnostic("VERIFICATION_KEY_UNAVAILABLE")
             return None
         claims=jwt.decode(token,key,algorithms=ALLOWED_ALGORITHMS,issuer=issuer,
                           audience=JWT_AUDIENCE or None,
                           options={"require":["exp","iat","nbf","iss","sub","azp","sid"]},
                           leeway=5)
         if claims.get("azp") not in parties:
+            _auth_diagnostic("AUTHORIZED_PARTY_MISMATCH")
             return None
         if claims.get("sts") == "pending":
+            _auth_diagnostic("SESSION_PENDING")
             return None
         sid=claims.get("sid")
         if not isinstance(sid,str) or not sid.startswith("sess_") or len(sid)>128:
+            _auth_diagnostic("SESSION_ID_INVALID")
             return None
         return claims
-    except Exception:
-        # Never log untrusted JWT contents, issuer claims, or key material.
-        logger.warning("JWT validation failed; request refused.")
+    except Exception as exc:
+        _auth_diagnostic(_jwt_failure_category(exc))
         return None
 
 
@@ -197,6 +247,7 @@ async def get_current_user(
     if AUTH_MODE != "dev":
         token = _extract_bearer_token(request, credentials)
         if not token:
+            _auth_diagnostic("TOKEN_ABSENT")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Authentication required.",
@@ -211,6 +262,7 @@ async def get_current_user(
             )
         subject=payload.get("sub")
         if not isinstance(subject,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",subject):
+            _auth_diagnostic("IDENTITY_SUBJECT_INVALID")
             raise HTTPException(status_code=401,detail="Unsupported or missing identity subject.")
         return AuthUser(
             user_id=subject,
