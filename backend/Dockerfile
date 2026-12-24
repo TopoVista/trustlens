@@ -19,6 +19,9 @@ RUN pip install --no-cache-dir -r requirements-prod.txt
 # Copy backend code (see .dockerignore for excluded dev/user artifacts)
 COPY . .
 
+# Verify real RSA support and route imports inside the production image.
+RUN python -m pip check && python -m scripts.check_runtime_auth
+
 EXPOSE 10000
 
 # Render injects $PORT; default to 10000 for local runs.
