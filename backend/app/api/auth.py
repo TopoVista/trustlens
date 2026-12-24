@@ -8,7 +8,7 @@ import logging
 import re
 import os
 import ipaddress
-from time import monotonic
+from time import monotonic, time as wall_time
 from functools import lru_cache
 from threading import Lock
 from urllib.parse import urlsplit
@@ -19,6 +19,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.knowledge.user_storage import UserKnowledgeContext, get_user_context
+from app.api.pinned_jwks import KID_PATTERN, resolve_pinned_key
 
 logger = logging.getLogger("trustlens.auth")
 
@@ -28,6 +29,14 @@ JWT_SECRET = os.getenv("JWT_SECRET", "")
 JWT_ISSUER = os.getenv("JWT_ISSUER", "")
 JWT_AUDIENCE = os.getenv("JWT_AUDIENCE", "")
 JWT_AUTHORIZED_PARTIES = os.getenv("JWT_AUTHORIZED_PARTIES", "")
+JWT_PINNED_JWKS = os.getenv("JWT_PINNED_JWKS", "")
+JWT_PINNED_JWKS_ISSUER = os.getenv("JWT_PINNED_JWKS_ISSUER", "")
+JWT_PINNED_JWKS_ISSUED_AT = os.getenv("JWT_PINNED_JWKS_ISSUED_AT", "")
+JWT_PINNED_JWKS_EXPIRES_AT = os.getenv("JWT_PINNED_JWKS_EXPIRES_AT", "")
+
+def _pinned_jwks_requested():
+    return bool(JWT_PINNED_JWKS or JWT_PINNED_JWKS_ISSUER or JWT_PINNED_JWKS_ISSUED_AT or JWT_PINNED_JWKS_EXPIRES_AT)
+
 # When AUTH_MODE=dev, the backend trusts the x-user-id header without verifying
 # a JWT. This is ONLY for local development and is rejected in production.
 def resolve_auth_mode(environ) -> str:
@@ -63,6 +72,7 @@ _AUTH_DIAGNOSTIC_REASONS = frozenset({
     "TOKEN_EXPIRED", "TOKEN_TIME_INVALID", "TOKEN_PARSE_INVALID",
     "AUTHORIZED_PARTY_MISMATCH", "SESSION_PENDING", "SESSION_ID_INVALID",
     "IDENTITY_SUBJECT_INVALID", "TOKEN_ABSENT", "JWT_VALIDATION_OTHER",
+    "PINNED_JWKS_CONFIG_INVALID", "PINNED_JWKS_EXPIRED", "PINNED_JWKS_KEY_UNAVAILABLE",
 })
 _auth_diagnostic_lock = Lock()
 _auth_diagnostic_after = {}
@@ -86,8 +96,8 @@ def _jwt_failure_category(exc: Exception) -> str:
         "InvalidIssuerError": "ISSUER_MISMATCH",
         "InvalidAudienceError": "AUDIENCE_MISMATCH",
         "MissingRequiredClaimError": "REQUIRED_CLAIM_MISSING",
-        "InvalidSignatureError": "PINNED_SIGNATURE_INVALID" if JWT_SECRET else "SIGNATURE_INVALID",
-        "InvalidKeyError": "PINNED_KEY_INVALID" if JWT_SECRET else "VERIFICATION_KEY_UNAVAILABLE",
+        "InvalidSignatureError": "PINNED_SIGNATURE_INVALID" if JWT_SECRET or _pinned_jwks_requested() else "SIGNATURE_INVALID",
+        "InvalidKeyError": "PINNED_KEY_INVALID" if JWT_SECRET or _pinned_jwks_requested() else "VERIFICATION_KEY_UNAVAILABLE",
         "DecodeError": "TOKEN_PARSE_INVALID",
         "InvalidAlgorithmError": "TOKEN_HEADER_INVALID",
     }.get(type(exc).__name__, "JWT_VALIDATION_OTHER")
@@ -116,6 +126,16 @@ def _trusted_config():
     return issuer, parties
 
 def _get_verification_key(issuer: str, kid: str):
+    if _pinned_jwks_requested():
+        key, reason = resolve_pinned_key(
+            raw=JWT_PINNED_JWKS, pin_issuer=JWT_PINNED_JWKS_ISSUER,
+            issuer=issuer, issued=JWT_PINNED_JWKS_ISSUED_AT,
+            expires=JWT_PINNED_JWKS_EXPIRES_AT, now=wall_time(),
+            kid=kid, legacy_pem=bool(JWT_SECRET),
+        )
+        if reason:
+            _auth_diagnostic(reason)
+        return key
     if JWT_SECRET:
         # A pinned Clerk RSA PEM public key, not a symmetric secret. Invalid
         # or mismatched keys cause verification failure, never JWKS fallback.
@@ -185,7 +205,7 @@ def _verify_jwt(token: str) -> Optional[dict]:
         if header.get("alg")!="RS256" or header.get("typ")!="JWT":
             _auth_diagnostic("TOKEN_HEADER_INVALID")
             return None
-        if not isinstance(kid,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}",kid):
+        if not isinstance(kid,str) or not KID_PATTERN.fullmatch(kid):
             _auth_diagnostic("TOKEN_HEADER_INVALID")
             return None
         # Ignore all token-supplied key URLs or embedded keys, explicitly

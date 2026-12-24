@@ -78,3 +78,33 @@ pytest tests -q
 
 The suite covers authentication and ownership, persistence selection, workspace
 routes, ingestion, planner dispatch, graph behavior, CORS, and security.
+
+### Temporary networkless Clerk public-key verification
+
+Only use if the trusted, configured Clerk Frontend API JWKS is unavailable from
+the backend. Independently compare the configured exact HTTPS `JWT_ISSUER` with
+the Clerk Dashboard instance, then obtain its current public RSA signing keys
+from its official `/.well-known/jwks.json` endpoint over valid TLS. Do not inspect
+or decode user tokens and never use a Clerk secret key, private RSA material, a
+token-supplied URL/key, or a key from another instance.
+
+Opt-in configuration (no production value embedded here):
+- `JWT_PINNED_JWKS`: JSON object with the approved public keys; RSA/RS256, signing
+  use, exact distinct kid, n/e; maximum 8 keys / 32 KiB. Keep only public fields.
+- `JWT_PINNED_JWKS_ISSUER`: exact configured trusted issuer origin.
+- `JWT_PINNED_JWKS_ISSUED_AT` and `JWT_PINNED_JWKS_EXPIRES_AT`: operator-reviewed
+  UTC Unix seconds (10 digits); validity maximum 7 days, use shorter where feasible.
+- Leave `JWT_SECRET` unset in this mode. Any partial/malformed/conflicting pin
+  configuration, unknown kid or expired snapshot fails closed with generic 401.
+  No fallback to network, legacy PEM, dev headers or alternate issuer.
+
+Record review timestamp and the official source independently; refresh before
+expiry. During Clerk signing-key rotation include the current and next approved
+public keys, confirm deployment with a normal authorized sign-in, and remove
+retired keys promptly. Do not automatically extend or trust expired pins. Treat
+key retirement or suspected compromise as an urgent operator update; do not wait
+for expiry. When normal egress is verified, remove all four pin settings together
+and return to standard cached JWKS verification. The existing issuer, authorized
+party, required claims, expiry, RS256 signature and subject/ownership checks remain.
+See https://clerk.com/docs/guides/sessions/manual-jwt-verification and
+https://clerk.com/docs/guides/sessions/signing-keys .
