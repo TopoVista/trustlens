@@ -5,7 +5,7 @@ import logging
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from app.planner.registry import AgentRegistry
 from app.knowledge.repository import KnowledgeRepository
-from app.knowledge.hybrid_retriever import HybridKnowledgeRetriever
+from app.knowledge.hybrid_retriever import HybridKnowledgeRetriever, LOCAL_RETRIEVAL_MODE
 
 logger = logging.getLogger("trustlens.planner")
 
@@ -58,7 +58,7 @@ class AnalysisPlanner:
         # 1. Base Retrieval
         await report("Searching the workspace for relevant source passages.")
         retrieved_chunks = self.retriever.retrieve(workspace_id, query, k=6)
-        plan_trace.append(f"Retrieved {len(retrieved_chunks)} relevant source passages via hybrid search")
+        plan_trace.append(f"Retrieved {len(retrieved_chunks)} relevant source passages via local feature-hash and keyword search (no remote model)")
         await report(f"Retrieved {len(retrieved_chunks)} relevant source passage(s).")
 
         ent_context = " ".join([c["text"] for c in retrieved_chunks])
@@ -170,7 +170,9 @@ class AnalysisPlanner:
             related_knowledge["patterns"] = patterns
 
         from app.knowledge.review_receipt import build_receipt
+        synthesis_res["retrieval_mode"] = LOCAL_RETRIEVAL_MODE
         return {
+            "retrieval_mode": LOCAL_RETRIEVAL_MODE,
             "review_receipt": build_receipt(query,retrieved_chunks,synthesis_res,scope="PRIVATE_WORKSPACE") if synthesis_res.get("verification_mode")=="EXTRACTIVE_REPORT" else None,
             "query": query,
             "intent": intent,

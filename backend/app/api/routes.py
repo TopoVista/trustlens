@@ -170,6 +170,7 @@ def demo_public_case(case: str):
     query=_DEMO_CASES[case]
     rows=[{**row,"document_sha256":sha(row["text"])} for row in _DEMO_SOURCE_ROWS]
     result=evidence_answer(query,rows)
+    result["retrieval_mode"]="FIXED_SYNTHETIC"
     result["review_receipt"]=build_receipt(query,rows,result,scope="PUBLIC_SYNTHETIC")
     return {"query":query,"intent":"SYNTHETIC_DEMO",**result,
             "related_knowledge":{"demo":True},
@@ -377,6 +378,7 @@ def add_workspace_rule(
     return next((r for r in rules if r["id"] == rule_id), None)
 
 
+@router.post("/api/workspaces/{workspace_id}/query-local", response_model=KnowledgeQueryResponse)
 @router.post("/api/workspaces/{workspace_id}/query", response_model=KnowledgeQueryResponse)
 async def query_workspace(
     workspace_id: str,
@@ -400,6 +402,7 @@ async def query_workspace(
         )
 
 
+@router.post("/api/workspaces/{workspace_id}/query-local/stream")
 @router.post("/api/workspaces/{workspace_id}/query/stream")
 async def stream_workspace_query(
     workspace_id: str,

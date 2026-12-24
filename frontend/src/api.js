@@ -172,7 +172,7 @@ export async function addWorkspaceRule(workspaceId, { rule_type, rule_key, rule_
 
 export async function queryKnowledge(workspaceId, query) {
   const headers = await buildHeaders({ "Content-Type": "application/json" });
-  const res = await fetch(`${API_BASE}/api/workspaces/${workspaceId}/query`, {
+  const res = await fetch(`${API_BASE}/api/workspaces/${workspaceId}/query-local`, {
     method: "POST",
     headers,
     body: JSON.stringify({ query }),
@@ -182,7 +182,9 @@ export async function queryKnowledge(workspaceId, query) {
     try { const j = await res.json(); msg = j.detail || msg; } catch {}
     throw new Error(msg);
   }
-  return res.json();
+  const result = await res.json();
+  if (result.retrieval_mode !== "LOCAL_HASH_V1") throw new Error("Provider-free review was not confirmed by the server.");
+  return result;
 }
 
 /**
@@ -195,17 +197,14 @@ export async function queryKnowledgeStream(workspaceId, query, onStatus = () => 
     "Content-Type": "application/json",
     "Accept": "text/event-stream",
   });
-  const res = await fetch(`${API_BASE}/api/workspaces/${workspaceId}/query/stream`, {
+  const res = await fetch(`${API_BASE}/api/workspaces/${workspaceId}/query-local/stream`, {
     method: "POST",
     headers,
     body: JSON.stringify({ query }),
   });
   if (res.status === 404) {
-    // During a rolling Vercel/Render deployment the SPA can arrive before the
-    // newly deployed API route. Preserve the established query workflow until
-    // the streaming backend is available.
-    onStatus("Running the verification path.");
-    return queryKnowledge(workspaceId, query);
+    // Never fall back to the older provider-capable route.
+    throw new Error("Provider-free review is unavailable on this server version. Try again after the update.");
   }
   if (!res.ok || !res.body) {
     let msg = "Query stream failed";
@@ -245,6 +244,7 @@ export async function queryKnowledgeStream(workspaceId, query, onStatus = () => 
   }
 
   if (!result) throw new Error("Query stream ended before an answer was returned.");
+  if (result.retrieval_mode !== "LOCAL_HASH_V1") throw new Error("Provider-free review was not confirmed by the server.");
   return result;
 }
 

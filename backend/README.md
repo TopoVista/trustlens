@@ -108,3 +108,6 @@ and return to standard cached JWKS verification. The existing issuer, authorized
 party, required claims, expiry, RS256 signature and subject/ownership checks remain.
 See https://clerk.com/docs/guides/sessions/manual-jwt-verification and
 https://clerk.com/docs/guides/sessions/signing-keys .
+
+### Provider-free private review
+Workspace ingest and query use local deterministic extraction and feature-hash/keyword retrieval. Private query endpoints (`/query-local` and `/query-local/stream`) do not call external embedding or model providers, regardless of provider keys. Legacy workspace query endpoints share the same local implementation. Responses and receipts declare `LOCAL_HASH_V1`; fixed public sample reports `FIXED_SYNTHETIC`. Cached vectors from other algorithms are recomputed, even at matching dimensions. Local lexical retrieval can miss paraphrases; no claim of semantic completeness. Legacy unrelated provider-backed model utilities are not exposed by this review path. On mixed frontend/backend versions the new UI refuses old query routes. Hosted SQLite storage is temporary without `DATABASE_URL`; retain original source documents and download evidence receipts (not a restore backup).

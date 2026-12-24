@@ -38,6 +38,8 @@ def build_receipt(query, chunks, result, *, scope):
         "discrepancies": result["contradictions"], "unknowns": result["unknowns"],
         "assumptions": result["assumptions"],
     }
+    if result.get("retrieval_mode"):
+        payload["retrieval_mode"] = result["retrieval_mode"]
     encoded = canonical(payload)
     return {"payload_json": encoded, "sha256": sha(encoded), "signature": None}
 
