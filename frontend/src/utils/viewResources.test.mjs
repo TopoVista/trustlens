@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createViewLoader,resourcesForView} from './viewResources.js';
+const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}};
+test('query needs only documents; technical resources are lazy',async()=>{
+ const calls=[],updates=[];
+ const fetchers=Object.fromEntries(['documents','health','discoveries','entities','timeline','rules','graph'].map(x=>[x,id=>{calls.push([x,id]);return Promise.resolve(x)}]));
+ const loader=createViewLoader(fetchers),request={scope:"alice:one",workspaceId:"one",current:()=>true,onUpdate:(...args)=>updates.push(args)};
+ await loader.load('query',request);assert.deepEqual(calls,[['documents','one']]);
+ await loader.load('documents',request);assert.equal(calls.length,1);
+ await loader.load('graph',request);assert.deepEqual(calls.slice(1).map(x=>x[0]).sort(),['entities','graph','timeline']);
+ await loader.load('health',request);await loader.load('rules',request);assert.equal(calls.length,7);
+ await loader.load('query',{...request,force:true});assert.equal(calls.length,8);
+ assert.deepEqual(resourcesForView('unknown'),[]);
+});
+test('dedup, newest request wins, owner reset and explicit error',async()=>{
+ let d=deferred(),callCount=0,active=true;
+ const updates=[];
+ const loader=createViewLoader({documents:()=>{callCount++;return d.promise}});
+ const q={scope:'a',workspaceId:'one',current:()=>active,onUpdate:(...args)=>updates.push(args)};
+ const older=loader.load('query',q),same=loader.load('documents',q);
+ await Promise.resolve();assert.equal(callCount,1);const old=d;d=deferred();
+ const fresh=loader.load('query',{...q,force:true});await Promise.resolve();assert.equal(callCount,2);
+ d.resolve(['new']);await fresh;old.resolve(['old']);await Promise.all([older,same]);
+ assert.deepEqual(updates.filter(x=>x[1]==='ready'),[['documents','ready',['new']]]);
+ d=deferred();const prior=loader.load('query',{...q,force:true});await Promise.resolve();
+ active=false;const stale=d;loader.reset('b');d=deferred();
+ const next=loader.load('query',{...q,scope:'b',workspaceId:'two',current:()=>true});await Promise.resolve();
+ stale.resolve(['old-owner']);d.reject(Error('synthetic failure'));await Promise.all([prior,next]);
+ assert.deepEqual(updates.at(-1),['documents','error']);
+ assert.equal(updates.some(x=>x[2]?.[0]==='old-owner'),false);
+});

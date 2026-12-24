@@ -2,6 +2,8 @@ import React, { useEffect, useId, useState } from 'react';
 import { AlertTriangle, Download, ChevronDown, ChevronUp, FileText, GitBranch, GitCompare, HelpCircle, Layers, Quote, ShieldCheck } from 'lucide-react';
 import { toConfidencePercent } from '../utils/confidence';
 import './evidence-sheet.css';
+import ReceiptIntegrityVerifier from './ReceiptIntegrityVerifier';
+import {nextEvidenceAction} from '../utils/nextEvidenceAction';
 
 function citationId(item, fallback) {
   return item?.citation_id ?? fallback;
@@ -27,7 +29,7 @@ function receiptMeta(receipt) {
   }
 }
 function conflictTitle(item) {
-  const names = { VALUE_DISCREPANCY: 'Different reported values', PROPOSED_VS_REPORTED: 'Proposal versus reported value', REVISION_CANDIDATE: 'Possible revision', CONTEXT_REQUIRED: 'Context requires review' };
+  const names = { VALUE_DISCREPANCY: 'Different reported values', PROPOSED_VS_REPORTED: 'Proposal versus reported value', REVISION_CANDIDATE: 'Possible revision', CONTEXT_REQUIRED: 'Context requires review', LIFECYCLE_DIFFERENCE: 'Different lifecycle stages', LIFECYCLE_UNSPECIFIED: 'Lifecycle stage unspecified' };
   return names[item.cause] || item.title || item.statement || 'Potential discrepancy';
 }
 function claimLabel(claim) {
@@ -60,6 +62,7 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
   const reviewLabel = data.response_status === 'INSUFFICIENT_EVIDENCE' ? 'Insufficient evidence' :
     data.response_status === 'PARTIAL' ? 'Review required' : extractive ? 'Evidence reported' : 'Answer review';
   const reviewTone = data.response_status === 'EVIDENCE_REPORTED' ? 'reported' : 'review';
+  const nextAction=nextEvidenceAction(data);
 
   const exportReceipt = () => {
     if (!data.review_receipt) return;
@@ -87,7 +90,7 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
       return <article key={item.id || index} className="tl-evidence-pair">
         <header className="tl-evidence-pair-head">
           <div><span className="tl-evidence-label">Comparison {String(index+1).padStart(2,'0')}{item.field ? ` · ${item.field}` : ''}</span><h5>{conflictTitle(item)}</h5></div>
-          <span className="tl-evidence-chip review"><AlertTriangle aria-hidden="true"/>Needs review</span>
+          <span className={`tl-evidence-chip ${item.severity === 'NOTICE' ? 'reported' : 'review'}`}><AlertTriangle aria-hidden="true"/>{item.severity === 'NOTICE' ? 'Context notice' : 'Needs review'}</span>
         </header>
         <div className="tl-evidence-pair-grid">
           {[{item:a,id:idA,name:item.doc_a,passage:item.claim_a},{item:b,id:idB,name:item.doc_b,passage:item.claim_b}].map((source,i)=>
@@ -125,14 +128,16 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
           <p><strong>Unreviewed evidence receipt</strong><span>Includes the query and excerpts. Unsigned digest detects changes, not authenticity.</span></p>
           <button type="button" className="tl-evidence-action" onClick={exportReceipt}><Download aria-hidden="true"/>Download receipt</button>
         </div>}
+        {data.review_receipt && <ReceiptIntegrityVerifier key={data.review_receipt.sha256} />}
       </div>
 
       <nav className="tl-evidence-nav" aria-label="Evidence review views">
-        {[['answer',extractive?'Evidence summary':'Synthesis',FileText],['claims',`Claims ${claims.length}`,ShieldCheck],['evidence',`Evidence ${evidence.length}`,Layers],...(contradictions.length?[['contradictions',`Conflicts ${contradictions.length}`,GitCompare]]:[])].map(([id,label,Icon])=>
+        {[['answer',extractive?'Evidence summary':'Synthesis',FileText],['claims',`Claims ${claims.length}`,ShieldCheck],['evidence',`Evidence ${evidence.length}`,Layers],...(contradictions.length?[['contradictions',`Source differences ${contradictions.length}`,GitCompare]]:[])].map(([id,label,Icon])=>
           <button type="button" aria-pressed={tab===id} key={id} onClick={()=>{setFocusedCitation(null);setTab(id);}}><Icon aria-hidden="true"/>{label}</button>)}
       </nav>
 
       {tab==='answer' && <div className="tl-evidence-view">
+        {nextAction&&<aside className="tl-evidence-unknown"><HelpCircle aria-hidden="true"/><div><h4>Resolve the next evidence gap</h4><p>{nextAction}</p></div></aside>}
         {contradictions.length>0 && <><div className="tl-evidence-section-head"><h4>Compare competing reports</h4><p>Exact passages from retrieved sources. Review before deciding.</p></div>{comparisons()}</>}
         {unknowns.length>0 && <aside className="tl-evidence-unknown"><HelpCircle aria-hidden="true"/><div><h4>What remains uncertain</h4><ul>{unknowns.map((item,index)=><li key={index}>{typeof item==='string'?item:item.summary || item.question}</li>)}</ul></div></aside>}
         {contradictions.length>0 ?
