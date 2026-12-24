@@ -50,7 +50,7 @@ class AnalysisPlanner:
 
         start_time = time.perf_counter()
         intent = self.classify_intent(query)
-        logger.info("Executing plan for workspace '%s', intent: %s", workspace_id, intent)
+        logger.info("Executing plan for workspace '%s', intent: %s, query: '%s'", workspace_id, intent, query)
         await report("Classified the question and selected the relevant verification path.")
 
         plan_trace: List[str] = []
@@ -86,21 +86,17 @@ class AnalysisPlanner:
         if intent != "COMPARISON_QUERY":
             await report("Extracting atomic assertions for evidence review.")
             claim_detective = self.registry.get("claim_detective")
-            claims = []
-            for chunk in retrieved_chunks:
-                claim_res = await claim_detective.analyze(workspace_id, {
-                    "text": chunk.get("text",""), "document_id": chunk.get("document_id")
-                })
-                for claim in claim_res.get("claims",[]):
-                    claims.append({**claim,"document_title":chunk.get("document_title"),
-                                   "source_chunk_id":chunk.get("chunk_id")})
+            claim_res = await claim_detective.analyze(workspace_id, {"text": ent_context})
+            claims = claim_res.get("claims", [])
             plan_trace.append(f"Extracted {len(claims)} atomic assertions")
 
-            # Source-assertion extraction is useful context, but verifying all
-            # retrieved claims is not a question-level answer evaluation.
-            # The extractive contract selects exact relevant spans instead.
-            verified_claims = claims
-            await report("Prepared source assertions for exact passage review.")
+            await report(f"Checking {len(claims)} atomic assertion(s) against retrieved evidence.")
+            evidence_agent = self.registry.get("evidence_agent")
+            ev_res = await evidence_agent.analyze(
+                workspace_id, {"claims": claims, "candidate_chunks": retrieved_chunks}
+            )
+            verified_claims = ev_res.get("verified_claims", [])
+            await report(f"Completed evidence review for {len(verified_claims)} claim(s).")
 
         # 3. Intent-specific specialist dispatch
         contradictions = []
@@ -108,6 +104,15 @@ class AnalysisPlanner:
         events = []
         comparisons = []
         patterns = []
+
+        if intent in {"WHY_ANALYSIS", "CONTRADICTION_QUERY"}:
+            await report("Checking the reviewed claims for cross-document conflicts.")
+            contra_agent = self.registry.get("contradiction_agent")
+            contra_res = await contra_agent.analyze(workspace_id, {"claims": verified_claims})
+            contradictions = contra_res.get("contradictions", [])
+            if contradictions:
+                plan_trace.append(f"Investigated {len(contradictions)} cross-document discrepancies")
+            await report(f"Completed conflict review with {len(contradictions)} potential conflict(s).")
 
         if intent == "WHY_ANALYSIS":
             await report("Constructing a timeline from the retrieved passages.")
@@ -117,6 +122,19 @@ class AnalysisPlanner:
             if events:
                 plan_trace.append(f"Constructed chronological timeline ({len(events)} temporal anchors)")
             await report(f"Completed timeline review with {len(events)} temporal anchor(s).")
+
+        if intent in {"GAP_QUERY", "WHY_ANALYSIS"}:
+            await report("Auditing the available evidence for gaps and unresolved claims.")
+            gap_agent = self.registry.get("gap_agent")
+            gap_res = await gap_agent.analyze(workspace_id, {
+                "claims": verified_claims,
+                "contradictions": contradictions,
+                "events": events
+            })
+            knowledge_gaps = gap_res.get("knowledge_gaps", [])
+            if knowledge_gaps:
+                plan_trace.append(f"Audited workspace blind spots ({len(knowledge_gaps)} knowledge gaps)")
+            await report(f"Completed gap review with {len(knowledge_gaps)} unresolved area(s).")
 
         if intent == "COMPARISON_QUERY" and len(retrieved_chunks) >= 2:
             await report("Comparing the most relevant source passages.")
@@ -144,7 +162,7 @@ class AnalysisPlanner:
 
         # 5. Synthesis following Phase 11 Answer Contract
         synthesis_agent = self.registry.get("synthesis_agent")
-        plan_trace.append("Selecting exact source passages and question coverage; retaining competing reports")
+        plan_trace.append("Synthesizing evidence-grounded response with uncertainty preservation")
         await report("Synthesizing the answer while preserving evidence and uncertainty.")
 
         synthesis_res = await synthesis_agent.analyze(workspace_id, {
@@ -169,9 +187,7 @@ class AnalysisPlanner:
         if patterns:
             related_knowledge["patterns"] = patterns
 
-        from app.knowledge.review_receipt import build_receipt
         return {
-            "review_receipt": build_receipt(query,retrieved_chunks,synthesis_res,scope="PRIVATE_WORKSPACE") if synthesis_res.get("verification_mode")=="EXTRACTIVE_REPORT" else None,
             "query": query,
             "intent": intent,
             "answer": synthesis_res["answer"],
@@ -183,6 +199,5 @@ class AnalysisPlanner:
             "unknowns": synthesis_res["unknowns"],
             "related_knowledge": related_knowledge,
             "plan_trace": plan_trace,
-            "latency_ms": total_ms,
-            **{key:synthesis_res[key] for key in ("response_status","answer_coverage","verification_mode") if key in synthesis_res}
+            "latency_ms": total_ms
         }

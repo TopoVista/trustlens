@@ -100,13 +100,6 @@ class KnowledgeEvidenceItem(BaseModel):
     passage: str
     location: str
     score: float
-    document_id: Optional[str] = None
-    chunk_id: Optional[str] = None
-    authority_level: Optional[str] = None
-    citation_id: Optional[int] = None
-    span_start: Optional[int] = None
-    span_end: Optional[int] = None
-    chunk_sha256: Optional[str] = None
 
 
 class KnowledgeQueryResponse(BaseModel):
@@ -122,10 +115,6 @@ class KnowledgeQueryResponse(BaseModel):
     related_knowledge: Dict[str, Any]
     plan_trace: List[str]
     latency_ms: float
-    response_status: Optional[str] = None
-    answer_coverage: Optional[float] = None
-    verification_mode: Optional[str] = None
-    review_receipt: Optional[Dict[str, Any]] = None
 
 
 class GraphNodeResponse(BaseModel):

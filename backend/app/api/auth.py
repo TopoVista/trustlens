@@ -5,7 +5,6 @@ Every workspace-scoped endpoint resolves ownership from the authenticated
 user context, preventing IDOR / cross-user access.
 """
 import logging
-import re
 import os
 from dataclasses import dataclass, field
 from typing import Optional
@@ -125,11 +124,8 @@ async def get_current_user(
                 detail="Invalid or expired token.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        subject=payload.get("sub")
-        if not isinstance(subject,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",subject):
-            raise HTTPException(status_code=401,detail="Unsupported or missing identity subject.")
         return AuthUser(
-            user_id=subject,
+            user_id=str(payload.get("sub", "")),
             email=payload.get("email"),
             name=payload.get("name"),
             is_authenticated=True,
@@ -139,7 +135,7 @@ async def get_current_user(
 
     # Development mode: trust x-user-id header
     user_id = request.headers.get("x-user-id", "").strip()
-    if not user_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",user_id):
+    if not user_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="x-user-id header required in development mode.",
@@ -175,8 +171,7 @@ def enforce_workspace_ownership(
     if ws is None:
         raise WorkspaceOwnershipError(workspace_id)
     owner = ws.get("owner_user_id")
-    # No implicit first-caller claim of ownerless records, especially on shared DB.
-    if not owner or owner != user.user_id:
+    if owner and owner != user.user_id:
         # Return 404 (not 403) to avoid leaking the existence of other users' workspaces
         raise WorkspaceOwnershipError(workspace_id)
     return None
