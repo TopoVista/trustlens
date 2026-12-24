@@ -1,0 +1,111 @@
+name: TrustLens exact crypto runtime Docker smoke
+on:
+  push:
+    branches: [review/trustlens-crypto-docker-smoke]
+permissions:
+  contents: read
+concurrency:
+  group: trustlens-crypto-docker-smoke
+  cancel-in-progress: true
+jobs:
+  docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout exact reviewed dependency fix
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: d9a7f3606421138cc980f87d5480868d065e415e
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Build and verify exact isolated runtime
+        shell: bash
+        env:
+          REVIEWED_SHA: d9a7f3606421138cc980f87d5480868d065e415e
+          REVIEWED_TREE: 1d8b011bdfc2cffde13a7d58273fb56c5bf9f42f
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$REVIEWED_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$REVIEWED_TREE"
+          root="$(mktemp -d "$RUNNER_TEMP/trustlens-crypto.XXXXXX")"
+          image="trustlens-crypto-smoke:${REVIEWED_SHA:0:12}"
+          cleanup() {
+            docker logs --tail 12 trustlens-crypto-smoke 2>/dev/null || true
+            docker rm -fv trustlens-crypto-smoke >/dev/null 2>&1 || true
+            docker image rm "$image" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          # Clean tracked Docker context; no user filesystem/keys or git history.
+          git archive "$REVIEWED_SHA" backend | tar -x -C "$root"
+          docker pull python:3.11-slim
+          docker image inspect python:3.11-slim --format 'Python base: {{json .RepoDigests}}'
+          docker build --pull=false --tag "$image" "$root/backend"
+          docker image inspect "$image" --format 'Built image: {{.Id}}'
+          docker run --rm --network none --entrypoint python "$image" --version
+          docker run --rm --network none --entrypoint python "$image" -m pip check
+          docker run --rm --network none --entrypoint python "$image" -m scripts.check_runtime_auth
+
+          # Existing production CMD, no network, real keys, host port or volume.
+          docker run -d --network none --name trustlens-crypto-smoke -e AUTH_MODE=prod -e PORT=10000 "$image" >/dev/null
+          for attempt in $(seq 1 30); do
+            if timeout 4s docker exec trustlens-crypto-smoke python -c '
+          import json,urllib.request
+          with urllib.request.urlopen("http://127.0.0.1:10000/health",timeout=2) as r:
+              assert r.status==200 and json.load(r)["status"]=="ok"
+          ' >/dev/null 2>&1; then
+              break
+            fi
+            test "$attempt" -lt 30
+            sleep 2
+          done
+          echo "Actual default container command /health HTTP 200."
+          docker exec -i trustlens-crypto-smoke python - <<'PY'
+          import urllib.request,urllib.error
+          try:
+              urllib.request.urlopen("http://127.0.0.1:10000/api/workspaces",timeout=3)
+          except urllib.error.HTTPError as e:
+              assert e.code==401
+          else:
+              raise AssertionError("Unauthenticated workspace request was not rejected")
+          print("Actual unauthenticated private route HTTP 401.")
+          PY
+
+          # New ephemeral synthetic signing keys only, direct verifier checks.
+          docker exec -i trustlens-crypto-smoke python - <<'PY'
+          import base64,json,time
+          import jwt
+          from cryptography.hazmat.primitives.asymmetric import rsa
+          from app.api import auth
+          def b64(n):
+              return base64.urlsafe_b64encode(n.to_bytes((n.bit_length()+7)//8,"big")).decode().rstrip("=")
+          key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+          wrong=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+          numbers=key.public_key().public_numbers()
+          kid="ins_synthetic:jwk_test"
+          now=int(time.time())
+          auth.JWT_ISSUER="https://issuer.example.test"
+          auth.JWT_AUTHORIZED_PARTIES="https://frontend.example.test"
+          auth.JWT_AUDIENCE=""
+          auth.JWT_SECRET=""
+          auth.JWT_PINNED_JWKS=json.dumps({"keys":[{"kty":"RSA","alg":"RS256","use":"sig","kid":kid,"n":b64(numbers.n),"e":b64(numbers.e)}]})
+          auth.JWT_PINNED_JWKS_ISSUER=auth.JWT_ISSUER
+          auth.JWT_PINNED_JWKS_ISSUED_AT=str(now-1)
+          auth.JWT_PINNED_JWKS_EXPIRES_AT=str(now+60)
+          network_attempts=[]
+          def forbidden(*args,**kwargs):
+              network_attempts.append(1)
+              raise AssertionError("Unexpected network lookup")
+          auth._jwks_client=forbidden
+          claims={"sub":"synthetic_user","sid":"sess_synthetic","iss":auth.JWT_ISSUER,"azp":auth.JWT_AUTHORIZED_PARTIES,"iat":now,"nbf":now-1,"exp":now+30}
+          def signed(k=key,header_kid=kid,**override):
+              return jwt.encode({**claims,**override},k,algorithm="RS256",headers={"kid":header_kid})
+          assert auth._verify_jwt(signed())["sub"]=="synthetic_user"
+          assert auth._verify_jwt(signed(k=wrong)) is None
+          assert auth._verify_jwt(signed(header_kid="unknown")) is None
+          assert auth._verify_jwt(signed(iss="https://wrong.example.test")) is None
+          assert auth._verify_jwt(signed(azp="https://wrong.example.test")) is None
+          auth.wall_time=lambda:now+60
+          assert auth._verify_jwt(signed()) is None
+          assert not network_attempts
+          print("Synthetic production-verifier RS256 accept/reject, exact pin expiry, zero network fallback passed.")
+          PY
