@@ -25,3 +25,26 @@ test('evidence query heading can wrap long questions instead of truncating',()=>
   assert.match(match[1],/overflow-wrap:anywhere/);
   assert.doesNotMatch(match[1],/(?:truncate|line-clamp|whitespace-nowrap)/);
 });
+
+
+test('review sheet preserves exact competing reports and honest scope',()=>{
+  const source=readFileSync(new URL('../components/AnswerContractPanel.jsx',import.meta.url),'utf8');
+  assert.match(source,/item\.claim_a/);
+  assert.match(source,/item\.claim_b/);
+  assert.match(source,/Report \{i===0\?'A':'B'\}/);
+  assert.match(source,/not truth or probability/);
+  assert.match(source,/What remains uncertain/);
+  assert.match(source,/complete source summary/i);
+});
+
+test('review sheet retains source navigation/provenance and unsigned receipt export',()=>{
+  const source=readFileSync(new URL('../components/AnswerContractPanel.jsx',import.meta.url),'utf8');
+  assert.match(source,/Open source excerpt/);
+  assert.match(source,/el\.focus\(\)/);
+  assert.match(source,/aria-pressed=\{tab===id\}/);
+  assert.match(source,/aria-expanded=\{isOpen\}/);
+  assert.match(source,/item\.chunk_sha256/);
+  assert.match(source,/item\.span_start/);
+  assert.match(source,/JSON\.stringify\(data\.review_receipt, null, 2\)/);
+  assert.match(source,/Unsigned digest detects changes, not authenticity/);
+});

@@ -85,7 +85,7 @@ def test_graph_node_neighbor_path_and_endpoint_enforce_owner(tmp_path):
     app.dependency_overrides[get_current_user] = lambda: AuthUser("graph_user", is_authenticated=True)
     app.dependency_overrides[get_current_user_context] = lambda: Context()
     try:
-        response = TestClient(app).get(f"/api/workspaces/{workspace['id']}/graph")
+        response = TestClient(app,base_url="http://localhost",client=("127.0.0.1",50000)).get(f"/api/workspaces/{workspace['id']}/graph")
     finally:
         app.dependency_overrides.clear()
     assert response.status_code == 200

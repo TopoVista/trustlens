@@ -200,7 +200,7 @@ def test_api_me_storage_isolated_per_user_header():
     from fastapi.testclient import TestClient
     from app.main import app
 
-    client = TestClient(app)
+    client = TestClient(app,base_url="http://localhost",client=("127.0.0.1",50000))
 
     r_alpha = client.get("/api/me/storage", headers={"x-user-id": "user_alpha"})
     assert r_alpha.status_code == 200
@@ -276,7 +276,7 @@ def test_api_upload_returns_document_identity_and_authority():
 
     ctx = get_user_context(USER_ALPHA)
     workspace_id = ctx.repo.ensure_default_workspace()
-    client = TestClient(app)
+    client = TestClient(app,base_url="http://localhost",client=("127.0.0.1",50000))
     response = client.post(
         f"/api/workspaces/{workspace_id}/documents",
         headers={"x-user-id": USER_ALPHA},

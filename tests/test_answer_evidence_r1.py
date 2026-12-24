@@ -20,7 +20,7 @@ def fixture(tmp_path,monkeypatch):
     monkeypatch.setattr(auth,"AUTH_MODE","dev")
     monkeypatch.setattr(user_storage,"USERS_ROOT_DIR",tmp_path/"users")
     user_storage._USER_CONTEXT_CACHE.clear()
-    with TestClient(app,raise_server_exceptions=False) as client:
+    with TestClient(app,base_url="http://localhost",client=("127.0.0.1",50000),raise_server_exceptions=False) as client:
         yield client
     user_storage._USER_CONTEXT_CACHE.clear()
 

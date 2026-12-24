@@ -15,7 +15,7 @@ def test_known_vercel_origin_survives_stale_cors_environment(monkeypatch):
     monkeypatch.setenv("CORS_ORIGINS", "https://obsolete.example")
     import app.main as main
     main = importlib.reload(main)
-    client = TestClient(main.app)
+    client = TestClient(main.app,base_url="http://localhost",client=("127.0.0.1",50000))
     response = client.options(
         "/api/workspaces",
         headers={
@@ -32,7 +32,7 @@ def test_unrelated_origin_is_not_allowed(monkeypatch):
     monkeypatch.delenv("CORS_ORIGINS", raising=False)
     import app.main as main
     main = importlib.reload(main)
-    client = TestClient(main.app)
+    client = TestClient(main.app,base_url="http://localhost",client=("127.0.0.1",50000))
     response = client.options(
         "/api/workspaces",
         headers={
