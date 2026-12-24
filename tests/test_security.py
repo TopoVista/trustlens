@@ -14,6 +14,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 import jwt as pyjwt
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives import serialization
 
 # Ensure backend package is in python path
 backend_dir = Path(__file__).resolve().parents[1] / "backend"
@@ -25,22 +27,25 @@ from app.api.auth import AuthUser, WorkspaceOwnershipError, enforce_workspace_ow
 from app.knowledge import user_storage as user_storage_mod
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app,base_url="http://localhost",client=("127.0.0.1",50000))
 
-SECRET = "test-secret-key-for-unit-tests-0123456789"
-OTHER_SECRET = "different-key-for-forged-tokens-0123456789"
+SECRET = rsa.generate_private_key(public_exponent=65537,key_size=2048)
+OTHER_SECRET = rsa.generate_private_key(public_exponent=65537,key_size=2048)
+PUBLIC_KEY = SECRET.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+ISSUER = "https://issuer.example.test"
+PARTY = "https://app.example.test"
+KID = "kid-test-rsa"
 
 
-def _make_token(payload: dict, secret: str = SECRET, algorithm: str = "HS256") -> str:
-    """Create a signed JWT for testing."""
-    return pyjwt.encode(payload, secret, algorithm=algorithm)
+def _make_token(payload: dict, secret=SECRET, algorithm: str = "RS256", headers=None) -> str:
+    return pyjwt.encode(payload, secret, algorithm=algorithm,headers={"kid":KID,**(headers or {})})
 
 
-def _valid_payload(sub: str = "jwt_user_alpha") -> dict:
+def _valid_payload(sub: str = "user_jwt_alpha") -> dict:
+    now=int(time.time())
     return {
-        "sub": sub,
-        "exp": int(time.time()) + 3600,
-        "iat": int(time.time()),
+        "sub": sub, "exp": now+60, "iat": now, "nbf": now-1,
+        "iss": ISSUER, "azp":PARTY, "sid":"sess_synthetic",
         "email": f"{sub}@example.com",
     }
 
@@ -58,7 +63,10 @@ def _isolated_users(tmp_path, monkeypatch):
 def prod_mode(monkeypatch):
     """Force production JWT authentication for the duration of a test."""
     monkeypatch.setattr(auth_mod, "AUTH_MODE", "prod")
-    monkeypatch.setattr(auth_mod, "JWT_SECRET", SECRET)
+    monkeypatch.setattr(auth_mod, "JWT_SECRET", PUBLIC_KEY)
+    monkeypatch.setattr(auth_mod, "JWT_ISSUER", ISSUER)
+    monkeypatch.setattr(auth_mod, "JWT_AUTHORIZED_PARTIES", PARTY)
+    monkeypatch.setattr(auth_mod, "JWT_AUDIENCE", "")
     yield
 
 @pytest.fixture
@@ -232,14 +240,8 @@ def test_enforce_ownership_helper_rejects_foreign_owner(tmp_path):
         enforce_workspace_ownership(AuthUser(user_id="alpha"), "ws_missing", repo)
 
 
-def test_enforce_ownership_helper_backfills_legacy_workspaces(tmp_path):
-    """Legacy workspaces without an owner are accessible to the checking user.
-
-    Legacy rows created before the owner_user_id migration have a NULL owner.
-    The enforcement helper treats NULL owner as owned by the first caller so
-    existing deployments are not locked out, while NEW workspaces always carry
-    an explicit owner.
-    """
+def test_enforce_ownership_helper_rejects_ownerless_legacy_workspaces(tmp_path):
+    """Ownerless legacy rows must be migrated by an administrator, not claimed by a caller."""
     from app.knowledge.db import ensure_schema
     from app.knowledge.repository import KnowledgeRepository
 
@@ -248,6 +250,122 @@ def test_enforce_ownership_helper_backfills_legacy_workspaces(tmp_path):
     repo = KnowledgeRepository(db_path=db_path)
     ws = repo.create_workspace("Legacy ws")  # no owner_user_id (legacy call path)
 
-    # No owner -> allowed for the checking user
-    enforce_workspace_ownership(AuthUser(user_id="alpha"), ws["id"], repo)
+    with pytest.raises(WorkspaceOwnershipError):
+        enforce_workspace_ownership(AuthUser(user_id="alpha"), ws["id"], repo)
         
+
+@pytest.mark.parametrize("subject",["", "alpha.dot", "a"*65])
+def test_reject_colliding_or_empty_subject(prod_mode,subject):
+    assert client.get("/api/workspaces",headers={"Authorization":"Bearer "+_make_token(_valid_payload(subject))}).status_code==401
+
+def test_verified_jwt_direct_and_stream_scope(prod_mode):
+    owner={"Authorization":"Bearer "+_make_token(_valid_payload("owner_alpha"))}
+    other={"Authorization":"Bearer "+_make_token(_valid_payload("owner_beta"))}
+    ws=client.post("/api/workspaces",headers=owner,json={"name":"Synthetic JWT case"}).json()["id"]
+    url=f"/api/workspaces/{ws}/query"
+    question={"query":"Unknown Orion budget"}
+    assert client.post(url,headers=owner,json=question).status_code==200
+    assert client.post(url+"/stream",headers=owner,json=question).status_code==200
+    assert client.post(url,headers=other,json=question).status_code==404
+    assert client.post(url+"/stream",headers=other,json=question).status_code==404
+
+
+@pytest.mark.parametrize("env,expected",[
+    ({}, "prod"),
+    ({"AUTH_MODE":"typo"}, "prod"),
+    ({"AUTH_MODE":"prod"}, "prod"),
+    ({"AUTH_MODE":"dev"}, "dev"),
+    ({"AUTH_MODE":"dev","RENDER":"true"}, "prod"),
+    ({"AUTH_MODE":"dev","RENDER_SERVICE_ID":"srv-synthetic"}, "prod"),
+    ({"RENDER_SERVICE_ID":"srv-synthetic"}, "prod"),
+])
+def test_auth_mode_fail_closed_default_and_hosted(env,expected):
+    assert auth_mod.resolve_auth_mode(env)==expected
+
+@pytest.mark.parametrize("configured_mode",[None,"typo","prod"])
+def test_closed_mode_cannot_use_identity_header(monkeypatch,configured_mode):
+    monkeypatch.setattr(auth_mod,"AUTH_MODE",auth_mod.resolve_auth_mode({"AUTH_MODE":configured_mode}))
+    monkeypatch.setattr(auth_mod,"JWT_SECRET","")
+    response=client.get("/api/workspaces",headers={"x-user-id":"synthetic_header"})
+    assert response.status_code==401
+
+def test_hosted_even_explicit_dev_cannot_use_identity_header(monkeypatch):
+    monkeypatch.setattr(auth_mod,"AUTH_MODE",auth_mod.resolve_auth_mode({"AUTH_MODE":"dev","RENDER":"true"}))
+    monkeypatch.setattr(auth_mod,"JWT_SECRET","")
+    response=client.get("/api/workspaces",headers={"x-user-id":"synthetic_header"})
+    assert response.status_code==401
+
+@pytest.mark.parametrize("claim,value",[
+    ("iss","https://wrong.example.test"),
+    ("azp","https://wrong.example.test"),
+    ("sid","machine_synthetic"),
+    ("sts","pending"),
+    ("nbf",int(time.time())+3600),
+])
+def test_clerk_claim_scope_rejects_wrong_context(prod_mode,claim,value):
+    token=_make_token({**_valid_payload(),claim:value})
+    assert client.get("/api/workspaces",headers={"Authorization":"Bearer "+token}).status_code==401
+
+def test_clerk_explicit_audience(prod_mode,monkeypatch):
+    monkeypatch.setattr(auth_mod,"JWT_AUDIENCE","trustlens")
+    valid=_make_token({**_valid_payload(),"aud":"trustlens"})
+    wrong=_make_token({**_valid_payload(),"aud":"other"})
+    assert client.get("/api/workspaces",headers={"Authorization":"Bearer "+valid}).status_code==200
+    assert client.get("/api/workspaces",headers={"Authorization":"Bearer "+wrong}).status_code==401
+
+def test_missing_authorized_parties_fails_closed(prod_mode,monkeypatch):
+    monkeypatch.setattr(auth_mod,"JWT_AUTHORIZED_PARTIES","")
+    assert client.get("/api/workspaces",headers={"Authorization":"Bearer "+_make_token(_valid_payload())}).status_code==401
+
+def test_missing_issuer_fails_closed(prod_mode,monkeypatch):
+    monkeypatch.setattr(auth_mod,"JWT_ISSUER","")
+    assert client.get("/api/workspaces",headers={"Authorization":"Bearer "+_make_token(_valid_payload())}).status_code==401
+
+def test_jwks_configured_origin_and_cache_only(prod_mode,monkeypatch):
+    monkeypatch.setattr(auth_mod,"JWT_SECRET","")
+    jwk=pyjwt.PyJWK.from_dict({**__import__("json").loads(pyjwt.algorithms.RSAAlgorithm.to_jwk(SECRET.public_key())),"kid":KID,"alg":"RS256","use":"sig"})
+    calls=[]
+    class Client:
+        def get_jwk_set(self,refresh=False):
+            calls.append(refresh)
+            return type("Set",(),{"keys":[jwk]})()
+    def cached(issuer):
+        calls.append(issuer)
+        return Client()
+    monkeypatch.setattr(auth_mod,"_jwks_client",cached)
+    assert client.get("/api/workspaces",headers={"Authorization":"Bearer "+_make_token(_valid_payload())}).status_code==200
+    assert calls==[ISSUER,False]
+    assert client.get("/api/workspaces",headers={"Authorization":"Bearer "+_make_token(_valid_payload(),headers={"kid":"unknown"})}).status_code==401
+    assert calls==[ISSUER,False,ISSUER,False]
+    bad=_make_token(_valid_payload(),headers={"jku":"https://malicious.example.test/key"})
+    assert client.get("/api/workspaces",headers={"Authorization":"Bearer "+bad}).status_code==401
+    assert calls==[ISSUER,False,ISSUER,False]
+
+def test_public_demo_no_auth_no_provider_or_storage(prod_mode,monkeypatch):
+    def forbidden(*a,**k):raise AssertionError("private context must not load")
+    monkeypatch.setattr(auth_mod,"get_user_context",forbidden)
+    for case in ("review","missing","unrelated"):
+        r=client.get("/api/demo/"+case)
+        assert r.status_code==200
+    assert client.get("/api/workspaces",headers={"x-user-id":"synthetic_header"}).status_code==401
+    assert not user_storage_mod.USERS_ROOT_DIR.exists()
+
+def test_dev_remote_peer_or_forwarded_header_refused(monkeypatch):
+    monkeypatch.setattr(auth_mod,"AUTH_MODE","dev")
+    alien=TestClient(app,base_url="http://localhost",client=("203.0.113.9",50000))
+    assert alien.get("/api/workspaces",headers={"x-user-id":"synthetic_header"}).status_code==401
+    assert client.get("/api/workspaces",headers={"x-user-id":"synthetic_header","x-forwarded-for":"203.0.113.9"}).status_code==401
+
+def test_jwks_error_backoff(prod_mode,monkeypatch):
+    monkeypatch.setattr(auth_mod,"JWT_SECRET","")
+    monkeypatch.setattr(auth_mod,"_jwks_retry_after",{})
+    calls=[]
+    class Offline:
+        def get_jwk_set(self,refresh=False):
+            calls.append(refresh)
+            raise OSError("synthetic unavailable")
+    monkeypatch.setattr(auth_mod,"_jwks_client",lambda issuer:Offline())
+    hdr={"Authorization":"Bearer "+_make_token(_valid_payload())}
+    assert client.get("/api/workspaces",headers=hdr).status_code==401
+    assert client.get("/api/workspaces",headers=hdr).status_code==401
+    assert calls==[False]

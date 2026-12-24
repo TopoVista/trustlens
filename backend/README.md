@@ -13,7 +13,8 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env
-uvicorn app.main:app --reload --port 8000
+$env:AUTH_MODE="dev"
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 Use `GET /health` to confirm the service is alive and `GET /health/ready` for
@@ -23,22 +24,26 @@ a readiness probe.
 
 | Variable | Purpose |
 |---|---|
-| `AUTH_MODE` | `prod` requires a verified Bearer JWT. `dev` permits a local `x-user-id` test header. |
-| `JWT_ALGORITHMS` | Allowed signing algorithms. `none` is not accepted. |
-| `JWT_SECRET`, `JWT_ISSUER`, `JWT_AUDIENCE` | Production JWT verification settings as applicable to the token issuer. |
+| `AUTH_MODE` | Defaults to `prod`; `dev` requires explicit opt-in and direct loopback, is denied on Render and must never be public or proxied. |
+| `JWT_ISSUER` | Required exact trusted HTTPS Clerk Frontend API origin, no trailing slash/path. |
+| `JWT_AUTHORIZED_PARTIES` | Required exact comma-separated HTTPS frontend origins; matched against signed azp. No wildcard. |
+| `JWT_AUDIENCE` | Optional expected audience, only when configured in the session token contract. |
+| `JWT_SECRET` | Optional RSA PUBLIC PEM (legacy name). Empty uses issuer's cached JWKS. Neither Clerk Secret Key nor HS shared secret. RS256 fixed. |
 | `CORS_ORIGINS`, `CORS_ORIGIN_REGEX` | Browser origins permitted to call the API. |
 | `DATABASE_URL` | Enables durable Postgres. Without it, local development uses per-user SQLite. |
 | `OPENAI_API_KEY` | Enables provider-backed generation, embeddings, and verification paths. |
 | `OPENAI_MODEL`, `OPENAI_EMBEDDING_MODEL`, `OPENAI_NLI_MODEL` | Optional provider model selection. |
 | `NLI_THRESHOLD`, `RETRIEVAL_K`, `CLAIM_RETRIEVAL_K` | Verification and retrieval tuning. |
 
-Do not place any secret in source control or a browser-exposed `VITE_` variable.
+Do not place any secret in source control or a browser-exposed VITE_ variable.
+Unconfigured auth returns 401 for private endpoints; the fixed synthetic demo remains public and read-only.
 
 ## Key routes
 
 | Route | Purpose |
 |---|---|
 | `GET /health`, `GET /health/ready`, `GET /health/memory` | Service probes and lightweight diagnostics. |
+| `GET /api/demo/{case}` | Fixed synthetic evidence demo, no workspace/provider calls. |
 | `GET /api/me/storage` | Active user storage status. |
 | `GET/POST /api/workspaces` | List or create owner-scoped workspaces. |
 | `GET /api/workspaces/{id}/health` | Workspace document, claim, graph, and gap summary. |
@@ -67,6 +72,7 @@ boundary. Check `/api/me/storage` rather than assuming the deployment mode.
 From repository root:
 
 ```powershell
+$env:AUTH_MODE="dev"
 pytest tests -q
 ```
 

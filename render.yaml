@@ -37,18 +37,18 @@ services:
         value: https://trustlens(?:-[a-z0-9-]+)?\.vercel\.app
       # OPENAI_API_KEY must be set manually in the Render dashboard
       # --- Authentication ---
-      # AUTH_MODE=prod requires a valid Bearer JWT on every request.
-      # JWT_SECRET (HS256 shared secret or RS256/ES256 PEM public key) MUST be
-      # set as a secret in the Render dashboard - never commit it to the repo.
+      # Mandatory production verifier; hosted dev headers are refused.
       - key: AUTH_MODE
         value: prod
-      - key: JWT_ALGORITHMS
-        value: HS256,RS256,ES256
-      # Target issuer/audience for issued tokens (recommended when using Clerk):
-      # - key: JWT_ISSUER
-      #   value: https://<your-clerk-domain>/
-      # - key: JWT_AUDIENCE
-      #   value: <audience-or-empty>
+      # Required values must be separately verified and configured on the
+      # existing service. Do not sync this Blueprint to provision resources
+      # merely to repair an existing deployment.
+      # JWT_ISSUER: exact HTTPS Clerk Frontend API origin, no path/slash.
+      # JWT_AUTHORIZED_PARTIES: comma-separated exact HTTPS frontend origins.
+      # JWT_AUDIENCE: optional, only when the Clerk token contract defines aud.
+      # JWT_SECRET: optional RSA PUBLIC PEM; empty uses issuer-derived JWKS.
+      # The verifier pins RS256 and fails closed when required config is absent.
+      # Never use a Clerk API secret or shared HS signing secret here.
 
 # Render Free web-service files are ephemeral. This managed Postgres instance
 # persists workspace documents, claims, and graph data across restarts and

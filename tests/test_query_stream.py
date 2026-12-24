@@ -47,7 +47,7 @@ def test_workspace_query_stream_emits_status_lines_then_result(monkeypatch):
     monkeypatch.setattr(auth_mod, "AUTH_MODE", "dev")
     app.dependency_overrides[get_current_user_context] = lambda: _Context()
     try:
-        response = TestClient(app).post(
+        response = TestClient(app,base_url="http://localhost",client=("127.0.0.1",50000)).post(
             "/api/workspaces/workspace_1/query/stream",
             headers={"x-user-id": "stream_user"},
             json={"query": "What does the source say?"},

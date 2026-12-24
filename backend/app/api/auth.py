@@ -5,7 +5,13 @@ Every workspace-scoped endpoint resolves ownership from the authenticated
 user context, preventing IDOR / cross-user access.
 """
 import logging
+import re
 import os
+import ipaddress
+from time import monotonic
+from functools import lru_cache
+from threading import Lock
+from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -21,14 +27,76 @@ logger = logging.getLogger("trustlens.auth")
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 JWT_ISSUER = os.getenv("JWT_ISSUER", "")
 JWT_AUDIENCE = os.getenv("JWT_AUDIENCE", "")
+JWT_AUTHORIZED_PARTIES = os.getenv("JWT_AUTHORIZED_PARTIES", "")
 # When AUTH_MODE=dev, the backend trusts the x-user-id header without verifying
 # a JWT. This is ONLY for local development and is rejected in production.
-AUTH_MODE = os.getenv("AUTH_MODE", "dev" if not JWT_SECRET else "prod")
-# Algorithms we are willing to accept. Explicitly deny "none".
-# For RS256/ES256 (e.g. Clerk), JWT_SECRET must be the PEM-encoded public key.
-ALLOWED_ALGORITHMS = [
-    a.strip() for a in os.getenv("JWT_ALGORITHMS", "HS256,RS256,ES256").split(",") if a.strip()
-]
+def resolve_auth_mode(environ) -> str:
+    """Fail closed unless local development mode is explicitly requested.
+    
+    Render supplies a RENDER or RENDER_SERVICE_ID marker; even explicit dev
+    config must not permit header-trusting authentication on hosted service.
+    Unknown/missing AUTH_MODE never selects dev.
+    """
+    hosted = bool(environ.get("RENDER_SERVICE_ID") or environ.get("RENDER"))
+    requested = (environ.get("AUTH_MODE") or "").strip().lower()
+    return "dev" if requested == "dev" and not hosted else "prod"
+
+
+AUTH_MODE = resolve_auth_mode(os.environ)
+# Clerk session tokens use RS256. Pin the algorithm; rejecting HS/none also
+# prevents accepting an attacker-controlled symmetric interpretation of a key.
+ALLOWED_ALGORITHMS = ["RS256"]
+
+# Cache a verifier for only configured trusted issuer URLs; bound network
+# timeout and no refresh on unknown key IDs until the cache expires.
+_jwks_lock = Lock()
+_jwks_retry_after = {}
+
+@lru_cache(maxsize=2)
+def _jwks_client(issuer: str):
+    import jwt
+    return jwt.PyJWKClient(issuer + "/.well-known/jwks.json", cache_keys=False,
+                          cache_jwk_set=True, lifespan=300, timeout=4)
+
+def _https_origin(value: str) -> str | None:
+    try:
+        parsed=urlsplit(value)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+            or parsed.path or parsed.query or parsed.fragment or parsed.port not in (None,443)):
+            return None
+        return value
+    except (TypeError,ValueError):
+        return None
+
+def _trusted_config():
+    issuer=_https_origin(JWT_ISSUER.strip())
+    parties={p.strip() for p in JWT_AUTHORIZED_PARTIES.split(",") if p.strip()}
+    if not issuer or not parties or not all(_https_origin(p) for p in parties):
+        return None
+    return issuer, parties
+
+def _get_verification_key(issuer: str, kid: str):
+    if JWT_SECRET:
+        # A pinned Clerk RSA PEM public key, not a symmetric secret. Invalid
+        # or mismatched keys cause verification failure, never JWKS fallback.
+        return JWT_SECRET
+    # Retrieve the bounded cache from the configured issuer, never from token
+    # iss/jku/x5u; don't refresh per unknown kid (avoids request amplification).
+    with _jwks_lock:
+        if monotonic() < _jwks_retry_after.get(issuer,0):
+            return None
+        try:
+            keyset=_jwks_client(issuer).get_jwk_set(refresh=False)
+        except Exception:
+            # On upstream outage, don't amplify arbitrary invalid-token traffic
+            # into repeated network requests on every API call.
+            _jwks_retry_after[issuer]=monotonic()+30
+            return None
+    matches=[key for key in keyset.keys if key.key_id==kid and key.algorithm_name=="RS256"
+             and key.public_key_use in ("sig",None)]
+    if len(matches)!=1:
+        return None
+    return matches[0].key
 
 security = HTTPBearer(auto_error=False)
 
@@ -58,27 +126,44 @@ class WorkspaceOwnershipError(HTTPException):
 # --- JWT verification -------------------------------------------------------------
 
 def _verify_jwt(token: str) -> Optional[dict]:
-    """Verify a JWT and return its payload, or None if verification fails."""
-    if not JWT_SECRET:
-        logger.warning("AUTH_MODE=prod but JWT_SECRET is not configured; refusing all tokens")
+    """Verify Clerk session JWT against trusted configuration; no header fallback."""
+    config=_trusted_config()
+    if not config:
+        logger.warning("Production JWT verifier requires configured issuer and authorized parties.")
         return None
+    if not isinstance(token,str) or len(token)>16384:
+        return None
+    issuer,parties=config
     try:
         import jwt
-    except ImportError:
-        logger.warning("PyJWT not installed; cannot verify JWT")
-        return None
-
-    try:
-        kwargs = {"algorithms": ALLOWED_ALGORITHMS}
-        if JWT_ISSUER:
-            kwargs["issuer"] = JWT_ISSUER
-        if JWT_AUDIENCE:
-            kwargs["audience"] = JWT_AUDIENCE
-        # require exp claim
-        kwargs["options"] = {"require": ["exp"]}
-        return jwt.decode(token, JWT_SECRET, **kwargs)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("JWT verification failed: %s", e)
+        header=jwt.get_unverified_header(token)
+        kid=header.get("kid")
+        if header.get("alg")!="RS256" or header.get("typ")!="JWT":
+            return None
+        if not isinstance(kid,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}",kid):
+            return None
+        # Ignore all token-supplied key URLs or embedded keys, explicitly
+        # reject rather than ever use them.
+        if any(k in header for k in ("jku","x5u","jwk","x5c")):
+            return None
+        key=_get_verification_key(issuer,kid)
+        if key is None:
+            return None
+        claims=jwt.decode(token,key,algorithms=ALLOWED_ALGORITHMS,issuer=issuer,
+                          audience=JWT_AUDIENCE or None,
+                          options={"require":["exp","iat","nbf","iss","sub","azp","sid"]},
+                          leeway=5)
+        if claims.get("azp") not in parties:
+            return None
+        if claims.get("sts") == "pending":
+            return None
+        sid=claims.get("sid")
+        if not isinstance(sid,str) or not sid.startswith("sess_") or len(sid)>128:
+            return None
+        return claims
+    except Exception:
+        # Never log untrusted JWT contents, issuer claims, or key material.
+        logger.warning("JWT validation failed; request refused.")
         return None
 
 
@@ -109,7 +194,7 @@ async def get_current_user(
         - Trusts the x-user-id header without cryptographic verification.
         - is_authenticated=False so the UI can show a dev indicator.
     """
-    if AUTH_MODE == "prod":
+    if AUTH_MODE != "dev":
         token = _extract_bearer_token(request, credentials)
         if not token:
             raise HTTPException(
@@ -124,8 +209,11 @@ async def get_current_user(
                 detail="Invalid or expired token.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        subject=payload.get("sub")
+        if not isinstance(subject,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",subject):
+            raise HTTPException(status_code=401,detail="Unsupported or missing identity subject.")
         return AuthUser(
-            user_id=str(payload.get("sub", "")),
+            user_id=subject,
             email=payload.get("email"),
             name=payload.get("name"),
             is_authenticated=True,
@@ -133,9 +221,17 @@ async def get_current_user(
             claims=payload,
         )
 
-    # Development mode: trust x-user-id header
+    # Development header identity is restricted to direct loopback. Never
+    # bind this mode publicly or place it behind a reverse proxy.
+    try:
+        peer_local=bool(request.client and ipaddress.ip_address(request.client.host).is_loopback)
+    except ValueError:
+        peer_local=False
+    if (not peer_local or request.url.hostname not in ("localhost","127.0.0.1","::1")
+        or any(request.headers.get(h) for h in ("forwarded","x-forwarded-for","x-forwarded-host","x-real-ip"))):
+        raise HTTPException(status_code=401,detail="Development authentication requires direct loopback.")
     user_id = request.headers.get("x-user-id", "").strip()
-    if not user_id:
+    if not user_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",user_id):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="x-user-id header required in development mode.",
@@ -171,7 +267,8 @@ def enforce_workspace_ownership(
     if ws is None:
         raise WorkspaceOwnershipError(workspace_id)
     owner = ws.get("owner_user_id")
-    if owner and owner != user.user_id:
+    # No implicit first-caller claim of ownerless records, especially on shared DB.
+    if not owner or owner != user.user_id:
         # Return 404 (not 403) to avoid leaking the existence of other users' workspaces
         raise WorkspaceOwnershipError(workspace_id)
     return None

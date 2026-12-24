@@ -58,7 +58,8 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env
-uvicorn app.main:app --reload --port 8000
+$env:AUTH_MODE="dev"
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 ```powershell
@@ -70,14 +71,29 @@ npm run dev
 ```
 
 Set `VITE_API_URL=http://localhost:8000` in `frontend/.env`. For local
-development, configure backend authentication as described in
-[backend/README.md](backend/README.md).
+development, explicitly opt in with AUTH_MODE=dev only on direct loopback.
+Do not expose or reverse-proxy the dev API. See [backend/README.md](backend/README.md).
 
 ## Production deployment
 
 `render.yaml` defines a Docker Render web service and a `trustlens-postgres`
 database for Blueprint deployments. Vercel should deploy the `frontend`
 directory with `VITE_API_URL` set to the deployed Render API URL.
+
+Production authentication is fail-closed. Configure the existing backend
+service with AUTH_MODE=prod, JWT_ISSUER (exact verified HTTPS Clerk Frontend API
+origin), and JWT_AUTHORIZED_PARTIES (exact comma-separated HTTPS frontend
+origins; no wildcard). The server accepts RS256 session JWTs, using the
+configured issuer's cached public JWKS or an optional RSA public PEM
+(JWT_SECRET legacy variable). Set JWT_AUDIENCE only when it is part of the
+verified session token contract. A Clerk Secret Key or shared HS key is not used.
+Do not sync a Blueprint or change resources just to repair existing auth.
+Verify a real authorized session only after configuration, and verify
+unauthenticated requests receive 401 before reopening private features.
+The public fixed synthetic demo remains read-only and does not need a login.
+This is a portfolio evidence tool, not enterprise production auth certification.
+If historical rows have no owner, do not guess ownership or auto-claim them:
+administrator-verified ownership restoration is a separately planned migration.
 
 Important: a manually created Render web service does not become durable merely
 because this repository contains a Blueprint. Create or connect a Render
@@ -92,7 +108,8 @@ environment file containing real secrets.
 ## Verification and tests
 
 ```powershell
-# From the repository root
+# From the repository root, in an isolated no-key local environment
+$env:AUTH_MODE="dev"
 pytest tests -q
 
 # From frontend
