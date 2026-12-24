@@ -27,7 +27,7 @@ function receiptMeta(receipt) {
   }
 }
 function conflictTitle(item) {
-  const names = { VALUE_DISCREPANCY: 'Different reported values', PROPOSED_VS_REPORTED: 'Proposal versus reported value', REVISION_CANDIDATE: 'Possible revision', CONTEXT_REQUIRED: 'Context requires review' };
+  const names = { VALUE_DISCREPANCY: 'Different reported values', PROPOSED_VS_REPORTED: 'Proposal versus reported value', REVISION_CANDIDATE: 'Possible revision', CONTEXT_REQUIRED: 'Context requires review', LIFECYCLE_DIFFERENCE: 'Different lifecycle stages', LIFECYCLE_UNSPECIFIED: 'Lifecycle stage unspecified' };
   return names[item.cause] || item.title || item.statement || 'Potential discrepancy';
 }
 function claimLabel(claim) {
@@ -87,7 +87,7 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
       return <article key={item.id || index} className="tl-evidence-pair">
         <header className="tl-evidence-pair-head">
           <div><span className="tl-evidence-label">Comparison {String(index+1).padStart(2,'0')}{item.field ? ` · ${item.field}` : ''}</span><h5>{conflictTitle(item)}</h5></div>
-          <span className="tl-evidence-chip review"><AlertTriangle aria-hidden="true"/>Needs review</span>
+          <span className={`tl-evidence-chip ${item.severity === 'NOTICE' ? 'reported' : 'review'}`}><AlertTriangle aria-hidden="true"/>{item.severity === 'NOTICE' ? 'Context notice' : 'Needs review'}</span>
         </header>
         <div className="tl-evidence-pair-grid">
           {[{item:a,id:idA,name:item.doc_a,passage:item.claim_a},{item:b,id:idB,name:item.doc_b,passage:item.claim_b}].map((source,i)=>
@@ -128,7 +128,7 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
       </div>
 
       <nav className="tl-evidence-nav" aria-label="Evidence review views">
-        {[['answer',extractive?'Evidence summary':'Synthesis',FileText],['claims',`Claims ${claims.length}`,ShieldCheck],['evidence',`Evidence ${evidence.length}`,Layers],...(contradictions.length?[['contradictions',`Conflicts ${contradictions.length}`,GitCompare]]:[])].map(([id,label,Icon])=>
+        {[['answer',extractive?'Evidence summary':'Synthesis',FileText],['claims',`Claims ${claims.length}`,ShieldCheck],['evidence',`Evidence ${evidence.length}`,Layers],...(contradictions.length?[['contradictions',`Source differences ${contradictions.length}`,GitCompare]]:[])].map(([id,label,Icon])=>
           <button type="button" aria-pressed={tab===id} key={id} onClick={()=>{setFocusedCitation(null);setTab(id);}}><Icon aria-hidden="true"/>{label}</button>)}
       </nav>
 

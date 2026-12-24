@@ -107,8 +107,8 @@ def qualifier(s:str)->str:
     lexical_context=MONTH_YEAR.sub("",DATE_RE.sub("",s))
     if CONTEXT_RISK.search(s) or UNCERTAIN.search(lexical_context) or CONTRACTION.search(s) or re.search(r"\b(?:no|not|never|neither|nor|unavailable|unknown|unconfirmed|uncertain|without|lack|lacks|lacking|absent|cannot)\b",s,re.I): return "CONTEXT_REQUIRED"
     mods={m.casefold() for m in QUALIFIER.findall(s)}
-    if mods & {"draft","tentative","proposed","planned","requested","projected","forecast","target","estimated","preliminary"}: return "PROPOSED"
     if mods & {"withdrawn","cancelled","superseded"}: return "SUPERSEDED"
+    if mods & {"draft","tentative","proposed","planned","requested","projected","forecast","target","estimated","preliminary"}: return "PROPOSED"
     if APPROVAL.search(s): return "APPROVED"
     if "actual" in mods: return "ACTUAL"
     if "revised" in mods: return "REVISED"
@@ -180,7 +180,7 @@ def source_rows(query:str,chunks:list[dict])->list[dict]:
                     fieldmatch=FIELD_PATTERNS[field].search(sent)
                     prefix=sent[:fieldmatch.start()].strip().lower() if fieldmatch else ""
                     ptokens=tokens(re.sub(r"\bFY\s*(?=(?:19|20)\d{2}\b)", "", prefix, flags=re.I))
-                    modifier_tokens={"approved","proposed","revised","current","planned","estimated","official","draft","authorized","delivery","target","actual","final","annual","allocated"}
+                    modifier_tokens={"approved","proposed","revised","current","planned","estimated","official","draft","authorized","delivery","target","actual","final","annual","allocated","superseded","cancelled","withdrawn"}
                     if not anchor.issubset(ptokens) or ptokens - anchor - modifier_tokens:
                         continue
                     # Multiple subject conjunctions and subordinate propositions
@@ -321,22 +321,45 @@ def evidence_answer(query:str,chunks:list[dict],*,comparisons=None)->dict:
             continue
         # Approved/current requests must not silently promote a proposed or
         # superseded statement. Official source authority is declared by user.
-        eligible=[r for r in candidates if r["qualifier"] not in {"PROPOSED","SUPERSEDED","CONTEXT_REQUIRED"}]
-        if field in ("budget","deadline") and any(FIELD_PATTERNS[field].search(part) and re.search(r"\b(?:approved|authori[sz]ed)\b",part,re.I) for part in re.split(r"[?;]",query)):
-            eligible=[r for r in eligible if r["qualifier"]=="APPROVED"]
+        # An explicit lifecycle question changes eligibility, not the immutable
+        # source quotes. A proposed amount is not the approved or actual amount.
+        # Mixed lifecycle requests in the same clause remain unresolved instead
+        # of guessing which modifier belongs to which field.
+        requested_lifecycle=set()
+        if field in ("budget","deadline"):
+            for part in re.split(r"[?;]",query):
+                if not FIELD_PATTERNS[field].search(part):continue
+                for label,pattern in (("APPROVED",r"\b(?:approved|authori[sz]ed)\b"),
+                                      ("PROPOSED",r"\bproposed\b"),("ACTUAL",r"\bactual\b")):
+                    if re.search(pattern,part,re.I):requested_lifecycle.add(label)
+        eligible=[r for r in candidates if r["qualifier"] not in {"SUPERSEDED","CONTEXT_REQUIRED"}]
+        if len(requested_lifecycle)>1:
+            eligible=[]
+        elif requested_lifecycle:
+            label=next(iter(requested_lifecycle))
+            eligible=[r for r in eligible if r["qualifier"]==label and
+                      (label not in {"PROPOSED","ACTUAL"} or re.search(r"\b"+label.lower()+r"\b",r.get("field_prefix",""),re.I))]
+        else:
+            eligible=[r for r in eligible if r["qualifier"]!="PROPOSED"]
         if CURRENT_QUERY.search(query):
             eligible=[r for r in eligible if CURRENT_REPORT.search(r.get("field_prefix",""))]
         if FINAL_QUERY.search(query):
             eligible=[r for r in eligible if FINAL_QUERY.search(r.get("field_prefix",""))]
         if not eligible:
-            unknowns.append(f"No non-proposed, non-superseded, context-clear workspace evidence for {field}.")
+            if requested_lifecycle and requested_lifecycle!={"APPROVED"}:
+                unknowns.append(f"No context-clear workspace report matching the requested lifecycle for {field} ({', '.join(sorted(requested_lifecycle)).lower()}).")
+            else:
+                unknowns.append(f"No non-proposed, non-superseded, context-clear workspace evidence for {field}." + (" No explicitly approved report matched the request." if requested_lifecycle=={"APPROVED"} else ""))
             for r in candidates[:1]:
                 index(r)
         top=(eligible or candidates)[0]; rank=AUTHORITY_RANK.get(top["source"]["authority_level"],-1)
         coequal=[r for r in eligible if AUTHORITY_RANK.get(r["source"]["authority_level"],-1)==rank]
         unresolved=len({r["value"] for r in coequal})>1
         if unresolved:
-            unknowns.append(f"Conflicting equally ranked sources: {field} requires human review.")
+            if field in ("budget","deadline") and len({r["qualifier"] for r in coequal})>1:
+                unknowns.append(f"Equally ranked {field} reports have different values and lifecycle qualifiers; specify the intended stage and review the applicable evidence.")
+            else:
+                unknowns.append(f"Conflicting equally ranked sources: {field} requires human review.")
         elif eligible:
             covered+=1
         # Show exact quote from strongest source, not derived or unsupported factual prose.
@@ -350,10 +373,30 @@ def evidence_answer(query:str,chunks:list[dict],*,comparisons=None)->dict:
             if key in seen:continue
             seen.add(key)
             oid=index(other)
-            temporal_revision=other["qualifier"]=="SUPERSEDED" or top["qualifier"]=="REVISED"
-            kind="CONTEXT_REQUIRED" if other["qualifier"]=="CONTEXT_REQUIRED" else "REVISION_CANDIDATE" if temporal_revision else "PROPOSED_VS_REPORTED" if other["qualifier"]=="PROPOSED" else "VALUE_DISCREPANCY"
-            explanation="Different reported values; compare status, date and authority before deciding." if kind=="VALUE_DISCREPANCY" else "The sources report different lifecycle states; this is not proof of a factual contradiction."
-            conflicts.append({"claim_a":top["source"]["passage"],"doc_a":top["source"]["source"],"claim_b":other["source"]["passage"],"doc_b":other["source"]["source"],"cause":kind,"field":field,"explanation":explanation,"severity":"HIGH" if kind=="VALUE_DISCREPANCY" else "NOTICE","citation_ids":[rid,oid],"authority_a":top["source"]["authority_level"],"authority_b":other["source"]["authority_level"],"resolution":"REVIEW_REQUIRED"})
+            stages={top["qualifier"],other["qualifier"]}
+            # The relationship is not a factual verdict. Unknown stages and
+            # explicit revisions must not be upgraded into same-stage conflicts.
+            if "CONTEXT_REQUIRED" in stages:
+                kind,comparability="CONTEXT_REQUIRED","UNRESOLVED_CONTEXT"
+                explanation="A report contains unresolved context. Check applicability before comparing its value."
+            elif stages & {"SUPERSEDED","REVISED"} or any(re.search(r"\b(?:revised|superseded|cancelled|withdrawn)\b",r.get("field_prefix",""),re.I) for r in (top,other)):
+                kind,comparability="REVISION_CANDIDATE","REVISION_UNRESOLVED"
+                explanation="At least one report explicitly mentions revision or supersession. No chronological precedence or replacement has been independently established."
+            elif field in ("budget","deadline") and len(stages)>1:
+                if "PROPOSED" in stages:
+                    kind="PROPOSED_VS_REPORTED"
+                    comparability="DISTINCT_LIFECYCLE" if "REPORTED" not in stages else "LIFECYCLE_UNSPECIFIED"
+                elif "REPORTED" in stages:
+                    kind,comparability="LIFECYCLE_UNSPECIFIED","LIFECYCLE_UNSPECIFIED"
+                else:
+                    kind,comparability="LIFECYCLE_DIFFERENCE","DISTINCT_LIFECYCLE"
+                explanation=("The reports describe different explicitly stated lifecycle stages; the values need not agree. This is not proof of a factual contradiction."
+                             if comparability=="DISTINCT_LIFECYCLE" else
+                             "At least one report does not specify a lifecycle stage. Establish comparable scope before deciding; different values alone are not proof of contradiction.")
+            else:
+                kind,comparability="VALUE_DISCREPANCY","POTENTIALLY_COMPARABLE"
+                explanation="Different values or statuses for the requested field; compare applicable scope, date and declared authority before deciding."
+            conflicts.append({"claim_a":top["source"]["passage"],"doc_a":top["source"]["source"],"claim_b":other["source"]["passage"],"doc_b":other["source"]["source"],"cause":kind,"relationship":kind,"comparability":comparability,"verdict":"NOT_ADJUDICATED","field":field,"explanation":explanation,"severity":"HIGH" if kind=="VALUE_DISCREPANCY" else "NOTICE","citation_ids":[rid,oid],"authority_a":top["source"]["authority_level"],"authority_b":other["source"]["authority_level"],"resolution":"REVIEW_REQUIRED"})
             lines.append(f"Other report ({other['source']['authority_level']}, {other['qualifier'].lower()}) [{oid}]: {other['source']['passage']}")
             # The retrieved candidate set is already bounded to six chunks.
             # Preserve all unique differing reports, including same-document spans.

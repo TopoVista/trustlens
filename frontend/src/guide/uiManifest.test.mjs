@@ -48,3 +48,11 @@ test('review sheet retains source navigation/provenance and unsigned receipt exp
   assert.match(source,/JSON\.stringify\(data\.review_receipt, null, 2\)/);
   assert.match(source,/Unsigned digest detects changes, not authenticity/);
 });
+
+test('source differences separate notices from review-required discrepancies',()=>{
+  const source=readFileSync(new URL('../components/AnswerContractPanel.jsx',import.meta.url),'utf8');
+  assert.match(source,/LIFECYCLE_DIFFERENCE: 'Different lifecycle stages'/);
+  assert.match(source,/LIFECYCLE_UNSPECIFIED: 'Lifecycle stage unspecified'/);
+  assert.match(source,/item\.severity === 'NOTICE' \? 'Context notice' : 'Needs review'/);
+  assert.match(source,/Source differences \$\{contradictions\.length\}/);
+});
