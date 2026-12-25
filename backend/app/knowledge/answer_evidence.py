@@ -126,7 +126,258 @@ def status_polarity(s):
 def requested_fields(query:str)->list[str]:
     return [k for k,p in FIELD_PATTERNS.items() if p.search(query)]
 
+# Explicit named project + fiscal-year grammar, intentionally separate from
+# broad topical/anaphoric retrieval. A fiscal year is not a calendar year.
+_FY_QUERY_PROJECT = r"(?P<project>[A-Za-z][A-Za-z0-9_-]*(?: [A-Za-z0-9][A-Za-z0-9_-]*){0,4})"
+_FY_QUERY_YEAR = r"(?:FY\s*|fiscal\s+year\s+)(?P<year>(?:19|20)\d{2})"
+_FY_QUERY_APPROVED = r"(?:approved|authorized|authorised)"
+_FY_PROJECT_QUERIES = tuple(re.compile(pattern, re.I) for pattern in (
+    rf"^what (?:is|was) the (?:reported )?{_FY_QUERY_APPROVED} budget for project {_FY_QUERY_PROJECT} in {_FY_QUERY_YEAR}\s*\??$",
+    rf"^what (?:is|was) the (?:reported )?{_FY_QUERY_YEAR} {_FY_QUERY_APPROVED} budget for project {_FY_QUERY_PROJECT}\s*\??$",
+    rf"^what (?:is|was) the (?:reported )?{_FY_QUERY_APPROVED} {_FY_QUERY_YEAR} budget for project {_FY_QUERY_PROJECT}\s*\??$",
+    rf"^what (?:is|was) project {_FY_QUERY_PROJECT} {_FY_QUERY_YEAR} {_FY_QUERY_APPROVED} budget\s*\??$",
+))
+
+
+def _fiscal_query(query):
+    for grammar in _FY_PROJECT_QUERIES:
+        match = grammar.fullmatch(query.strip())
+        if match:
+            return match
+    return None
+
+
+def _fiscal_scope_requested(query):
+    # A differently ordered, combined or otherwise unsupported explicit FY
+    # approval/project-budget request must not fall through to the older
+    # broad parser and silently bypass the closed-world source gate.
+    return bool(FIELD_PATTERNS["budget"].search(query)
+                and re.search(r"\b(?:FY\s*[-–]?\s*|fiscal\s+year\s+)(?:19|20)\d{2}\b",query,re.I)
+                and re.search(r"\b(?:project|approved|approval|authori[sz](?:ed|ation))\b",query,re.I))
+
+
+_FY_AMOUNT = r"(?:USD|INR|EUR|GBP)\s+(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s+(?:thousand|million|billion|[kmb]))?"
+_FY_APPROVAL = r"(?:approved|authorized|authorised)"
+# Closed-world fiscal record grammar. Every non-whitespace part of a complete
+# source must be consumed by a typed clause; unknown language is not a
+# neutral clause. Do not expand a list of correction/revocation synonyms.
+_FY_MAX_CHARS = 4096
+_FY_MAX_CLAUSES = 16
+_FY_NEUTRAL_TITLE = re.compile(
+    r"(?:Source|Untitled(?: Document)?|(?:Fictional|Synthetic) test record|"
+    r"(?:(?:Fictional|Synthetic) )?(?:Official )?(?:Finance|Financial|Budget) "
+    r"(?:record|report|register|memo|statement|summary))", re.I,
+)
+_FY_SOURCE_HEADER = re.compile(
+    r"Fictional test record(?: — No real company or customer data)?\.?|"
+    r"(?:(?:Fictional|Synthetic) )?(?:Official )?(?:Finance|Financial|Budget) "
+    r"(?:record|report|register|memo|statement|summary)\.?", re.I,
+)
+_FY_AMOUNT_PARTS = re.compile(
+    r"(?P<currency>USD|INR|EUR|GBP)\s+"
+    r"(?P<number>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
+    r"(?:\s+(?P<scale>thousand|million|billion|[kmb]))?", re.I,
+)
+_FY_SPEND = re.compile(rf"Actual spend\s*:\s*(?P<amount>{_FY_AMOUNT})\.?", re.I)
+
+
+def _fiscal_exact_amount(value):
+    m = _FY_AMOUNT_PARTS.fullmatch(value)
+    if not m:
+        return None
+    number = m["number"].replace(",", "")
+    if len(number.replace(".", "")) > 24:
+        return None
+    # The bounded significant-digit count plus 9 scaling digits fits within
+    # 50 digits. Never present a rounded approved amount.
+    from decimal import localcontext
+    with localcontext() as ctx:
+        ctx.prec = 50
+        scaled = Decimal(number) * Decimal({
+            "": 1, "k": 1000, "thousand": 1000, "m": 1000000,
+            "million": 1000000, "b": 1000000000, "billion": 1000000000,
+        }[(m["scale"] or "").lower()])
+        return f"{m['currency'].upper()} {scaled.normalize():f}"
+
+
+def _fiscal_clauses(text):
+    # Decode only exact contiguous source spans; punctuation is not discarded
+    # into separate unsupported predicates. Decimal release/amount dots are
+    # retained because the delimiter requires following whitespace.
+    if not text or len(text) > _FY_MAX_CHARS:
+        return None
+    clauses, cursor = [], 0
+    for part in re.split(r"(?<=[.!?])\s+|\n+", text):
+        sent = part.strip()
+        if not sent:
+            continue
+        start = text.find(sent, cursor)
+        if start < 0 or text[cursor:start].strip():
+            return None
+        end = start + len(sent)
+        clauses.append((sent, start, end))
+        if len(clauses) > _FY_MAX_CLAUSES:
+            return None
+        cursor = end
+    return clauses if clauses and not text[cursor:].strip() else None
+
+
+def _fiscal_qa_clause(sent, release):
+    if not release:
+        return False
+    qa_date = re.fullmatch(r"QA review dated (.+?)\.?", sent, re.I)
+    qa_case = re.fullmatch(r"Critical regression case [A-Z0-9][A-Z0-9_-]{0,31}:\s*(?:PASS|FAIL)\.?", sent, re.I)
+    release_status = re.fullmatch(rf"Release {re.escape(release)} has completed development but is not deployed\.?", sent, re.I)
+    return bool((qa_date and DATE_RE.fullmatch(qa_date[1]) and date_values(qa_date[1]))
+                or qa_case or release_status)
+
+
+def _fiscal_neutral_after(sent, release):
+    # These typed statements report a distinct measurement or fact, never a
+    # current approval conclusion, and are permitted only AFTER the exact
+    # budget value. A conditional suffix cannot match any of these patterns.
+    spend = _FY_SPEND.fullmatch(sent)
+    committee = re.fullmatch(r"Finance committee met on (.+?)\.?", sent, re.I)
+    return bool((spend and _fiscal_exact_amount(spend["amount"]))
+                or re.fullmatch(r"No change in approved budget\.?", sent, re.I)
+                or (release and re.fullmatch(r"No final production acceptance is recorded\.?", sent, re.I))
+                or (committee and DATE_RE.fullmatch(committee[1]) and date_values(committee[1]))
+                or _fiscal_qa_clause(sent, release))
+
+
+def _fiscal_complete_record(text, heading, direct_field, scoped_field):
+    """Return one exact budget span and value only after ALL clauses parse.
+
+    Record: optional typed source header, direct project+FY field OR heading
+    with <=5 exact same-release QA metadata bridges then scoped FY field,
+    followed only by explicitly typed neutral factual context. No arbitrary
+    prefix/suffix, repeated field, or cross-chunk reconstruction is allowed.
+    """
+    clauses = _fiscal_clauses(text)
+    if not clauses:
+        return None
+    idx = 1 if _FY_SOURCE_HEADER.fullmatch(clauses[0][0]) else 0
+    if idx >= len(clauses):
+        return None
+    sent, first, end = clauses[idx]
+    match = direct_field.fullmatch(sent)
+    release = None
+    if not match:
+        title = heading.fullmatch(sent)
+        if not title:
+            return None
+        release = title["release"]
+        idx += 1
+        bridges = 0
+        while idx < len(clauses) and _fiscal_qa_clause(clauses[idx][0], release):
+            bridges += 1
+            if bridges > 5:
+                return None
+            idx += 1
+        if idx >= len(clauses):
+            return None
+        sent, _, end = clauses[idx]
+        match = scoped_field.fullmatch(sent)
+        if not match:
+            return None
+    value = _fiscal_exact_amount(match["amount"])
+    if value is None or any(not _fiscal_neutral_after(s, release) for s, _, _ in clauses[idx + 1:]):
+        return None
+    return (first, end, value, sent[:match.start("amount")], match["year"])
+
+
+def _fiscal_project_budget_rows(query, chunks):
+    """Extract closed-world, complete SOURCE REPORTS, not verified approval.
+
+    The existing ingestion layer binds raw document bytes with SHA256. A
+    retrieved chunk's exact hash must equal that stored source hash; otherwise
+    the source may have omitted/split contextual clauses and is review-only.
+    Missing hashes, partial chunks, untyped titles or clauses never silently
+    fall back to the broad parser. Distinct documents are not adjudicated.
+    """
+    q = _fiscal_query(query)
+    if not q:
+        return [] if _fiscal_scope_requested(query) else None
+    project = re.escape(q["project"])
+    year = q["year"]
+    heading = re.compile(rf"Project\s+{project}(?:,\s*release\s+(?P<release>\d+(?:\.\d+){{0,3}}))?\.?",re.I)
+    fiscal_field = rf"FY\s*(?P<year>(?:19|20)\d{{2}})\s+{_FY_APPROVAL} budget\s*:\s*(?P<amount>{_FY_AMOUNT})\.?"
+    scoped_field = re.compile(fiscal_field,re.I)
+    direct_field = re.compile(rf"Project\s+{project}\s+FY\s*(?P<year>(?:19|20)\d{{2}})\s+{_FY_APPROVAL} budget\s*(?::|is|was|equals|stands at)\s*(?P<amount>{_FY_AMOUNT})\.?",re.I)
+    scope_marker = re.compile(rf"\bProject\s+{project}(?![\w-])", re.I)
+    # Only a complete typed report can establish a different fiscal period.
+    # Exact-name mentions in untyped budget/approval context are review-only;
+    # a year token elsewhere cannot establish that context's exclusive scope.
+    alias_marker = re.compile(rf"(?<![\w-]){project}(?![\w-])", re.I)
+    approval_marker = re.compile(r"\b(?:approval|approved|authori[sz](?:ation|ed)|ratification|appropriation)\b", re.I)
+
+    rows = []
+    review_context = []
+    for c in chunks:
+        text = c.get("text", "")
+        title = c.get("document_title", "Source")
+        if not isinstance(text, str) or not text.strip() or not isinstance(title, str):
+            continue
+        # Completeness proof is server-produced ingestion metadata, not a
+        # caller flag. Strict equality also refuses chunks where paragraph
+        # ingestion dropped a short heading or other original text.
+        source_hash = c.get("document_sha256")
+        complete = (len(text) <= _FY_MAX_CHARS and isinstance(source_hash, str)
+                    and re.fullmatch(r"[0-9a-f]{64}", source_hash) is not None
+                    and hashlib.sha256(text.encode()).hexdigest() == source_hash
+                    and c.get("document_id") and c.get("chunk_id"))
+        typed_title = bool(heading.fullmatch(title) or _FY_NEUTRAL_TITLE.fullmatch(title))
+        parsed = _fiscal_complete_record(text, heading, direct_field, scoped_field) if complete and typed_title else None
+        if not parsed:
+            context = title + "\n" + text
+            # This is a relevance boundary, not approval-status interpretation.
+            # Literal named project context remains conservative even without a
+            # fiscal keyword; alias-only text requires an explicit fiscal topic.
+            relevant = (scope_marker.search(context) or
+                        (alias_marker.search(context) and
+                         (FIELD_PATTERNS["budget"].search(context) or approval_marker.search(context))))
+            if relevant:
+                review_context.append(c)
+            continue
+        first,end,value,prefix,report_year = parsed
+        # A complete, separately typed record about another FY is outside the
+        # requested scope, not a contradiction or an uncertain current report.
+        if report_year != year:
+            continue
+        auth = (c.get("authority_level") or "MEDIUM").upper()
+        rows.append({"field":"budget","value":value,"qualifier":"APPROVED",
+                     "field_prefix":prefix, "source":{
+                         "document_id":c.get("document_id"),"chunk_id":c.get("chunk_id"),
+                         "source":title,"filename":c.get("filename",""),"authority_level":auth,
+                         "location":c.get("location_info",""),"passage":text[first:end],
+                         "span_start":first,"span_end":end,"chunk_sha256":source_hash,
+                         "score":float(c.get("score",0.0))}})
+    if review_context:
+        # No affirmative candidate can be promoted past untyped context.
+        for row in rows:
+            row["qualifier"] = "CONTEXT_REQUIRED"
+        # When an otherwise typed report exists, retain the exact competing
+        # retrieved excerpt as review evidence, never as a parsed budget value.
+        # A wholly untyped request still has insufficient typed evidence.
+        if rows:
+            for c in review_context:
+                text = c["text"]
+                if not c.get("document_id") or not c.get("chunk_id"):
+                    continue
+                passage = text[:_FY_MAX_CHARS]
+                rows.append({"field":"budget", "value":None, "qualifier":"REVIEW_CONTEXT", "field_prefix":"", "source":{
+                    "document_id":c["document_id"], "chunk_id":c["chunk_id"], "source":c.get("document_title", "Source"),
+                    "filename":c.get("filename", ""), "authority_level":(c.get("authority_level") or "MEDIUM").upper(),
+                    "location":c.get("location_info", ""), "passage":passage, "span_start":0, "span_end":len(passage),
+                    "chunk_sha256":hashlib.sha256(text.encode()).hexdigest(), "score":float(c.get("score",0.0))}})
+    return sorted(rows,key=lambda r:(r["field"],r["qualifier"]=="REVIEW_CONTEXT",-AUTHORITY_RANK.get(r["source"]["authority_level"],-1),
+                                     r["qualifier"],r["source"]["source"],r["source"]["passage"]))
+
+
 def source_rows(query:str,chunks:list[dict])->list[dict]:
+    fiscal_rows = _fiscal_project_budget_rows(query,chunks)
+    if fiscal_rows is not None:
+        return fiscal_rows
     fields=requested_fields(query)
     query_dates, query_months, query_years=temporal_query(query)
     qterms=tokens(re.sub(r"\bFY\s*(?=(?:19|20)\d{2}\b)", "", query, flags=re.I))
@@ -275,6 +526,7 @@ def evidence_answer(query:str,chunks:list[dict],*,comparisons=None)->dict:
                 "confidence":0.0,"answer_coverage":0.0,"response_status":"INSUFFICIENT_EVIDENCE","verification_mode":"EXTRACTIVE_REPORT",
                 "claims":[],"evidence":[],"contradictions":[],"unknowns":["Rephrase as a direct value or status question, or inspect sources manually."],
                 "assumptions":["Source authority is user-declared; reported statements are not independently verified."]}
+    fiscal_lookup = _fiscal_scope_requested(query)
     rows=source_rows(query,chunks)
     # Broad comparison requests may ask for reports without a topic. Expose their
     # exact report excerpts as candidate evidence, not a conclusive answer.
@@ -310,8 +562,14 @@ def evidence_answer(query:str,chunks:list[dict],*,comparisons=None)->dict:
     wanted=fields or ["extract"]
     for field in wanted:
         candidates=grouped[field]
+        review_context = [r for r in candidates if r["qualifier"] == "REVIEW_CONTEXT"]
+        candidates = [r for r in candidates if r["qualifier"] != "REVIEW_CONTEXT"]
         if not candidates:
-            unknowns.append(f"No direct workspace evidence for {'the requested fact' if field=='extract' else field+' status' if field=='implementation' else field}.")
+            if fiscal_lookup and field == "budget":
+                unknowns.append("Fiscal review required: a complete, exact typed source record was not established; missing, split or untyped source context cannot support an affirmative budget answer."
+                                if _fiscal_query(query) else "Fiscal review required: rephrase as one direct named-project approved budget question with an explicit FY; unsupported combined or ambiguous fiscal requests do not use the broad parser.")
+            else:
+                unknowns.append(f"No direct workspace evidence for {'the requested fact' if field=='extract' else field+' status' if field=='implementation' else field}.")
             continue
         if field=="extract":
             for r in candidates[:3]:
@@ -329,19 +587,31 @@ def evidence_answer(query:str,chunks:list[dict],*,comparisons=None)->dict:
         if FINAL_QUERY.search(query):
             eligible=[r for r in eligible if FINAL_QUERY.search(r.get("field_prefix",""))]
         if not eligible:
-            unknowns.append(f"No non-proposed, non-superseded, context-clear workspace evidence for {field}.")
+            if fiscal_lookup and field == "budget":
+                unknowns.append("Fiscal review required: another retrieved source names the project but has incomplete or untyped context. No prevailing approval is established.")
+            else:
+                unknowns.append(f"No non-proposed, non-superseded, context-clear workspace evidence for {field}.")
             for r in candidates[:1]:
                 index(r)
         top=(eligible or candidates)[0]; rank=AUTHORITY_RANK.get(top["source"]["authority_level"],-1)
         coequal=[r for r in eligible if AUTHORITY_RANK.get(r["source"]["authority_level"],-1)==rank]
-        unresolved=len({r["value"] for r in coequal})>1
+        # For exact fiscal records, do not adjudicate differing approvals by
+        # authority rank; even an OFFICIAL label is not a verified decision.
+        unresolved=len({r["value"] for r in (eligible if fiscal_lookup and field == "budget" else coequal)})>1
         if unresolved:
-            unknowns.append(f"Conflicting equally ranked sources: {field} requires human review.")
+            if fiscal_lookup and field == "budget":
+                unknowns.append("Conflicting typed fiscal source reports require human review; no prevailing value has been adjudicated.")
+            else:
+                unknowns.append(f"Conflicting equally ranked sources: {field} requires human review.")
         elif eligible:
             covered+=1
         # Show exact quote from strongest source, not derived or unsupported factual prose.
         rid=index(top);lines.append(f"{field.title()} — declared {top['source']['authority_level']} report [{rid}]: {top['source']['passage']}")
         claims.append({"statement":top["source"]["passage"],"status":"UNRESOLVED","scope":"SOURCE_REPORT","source_document":top["source"]["source"],"authority":top["source"]["authority_level"],"citation_ids":[rid],"cited_passage":top["source"]["passage"]})
+        for review_row in review_context:
+            context_id=index(review_row)
+            lines.append(f"REVIEW_REQUIRED — untyped retrieved context [{context_id}]: {review_row['source']['passage']}")
+            claims.append({"statement":review_row["source"]["passage"],"status":"UNRESOLVED","scope":"SOURCE_REPORT","source_document":review_row["source"]["source"],"authority":review_row["source"]["authority_level"],"citation_ids":[context_id],"cited_passage":review_row["source"]["passage"]})
         # Do not confuse proposed amount versus approved amount with a proof-level contradiction.
         seen=set()
         for other in candidates:
