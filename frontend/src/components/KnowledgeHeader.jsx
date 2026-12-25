@@ -2,15 +2,10 @@ import React, { useState } from 'react';
 import { ChevronDown, FolderPlus, LoaderCircle, Plus, RefreshCw, ShieldCheck, Upload } from 'lucide-react';
 import { SignedIn, SignedOut, SignInButton, UserButton } from '@clerk/clerk-react';
 
-const PRIMARY_PAGES = [
-  ['query', 'Verify'],
-  ['documents', 'Documents']
-];
-
 export default function KnowledgeHeader({
   workspaces = [], activeWorkspace, onSelectWorkspace, onCreateWorkspace,
   onOpenIngest, storageStats, isHealthy = true, isClerkConfigured = false, onRefresh,
-  activeView = 'query', onNavigate = () => {}, canUsePrivate = true, canSelectWorkspace = canUsePrivate
+  onNavigate = () => {}, canUsePrivate = true, canSelectWorkspace = canUsePrivate
 }) {
   const [showWorkspaceMenu, setShowWorkspaceMenu] = useState(false);
   const [showNewWorkspace, setShowNewWorkspace] = useState(false);
@@ -44,10 +39,6 @@ export default function KnowledgeHeader({
           <span className="tl-brand-mark"><ShieldCheck className="h-[18px] w-[18px]" /></span>
           <span><span className="block text-[15px] font-extrabold tracking-[-.055em] text-[#28251f]">TrustLens</span><span className="editorial-kicker mt-0.5 block text-[8px] text-[#6d665d]">Evidence intelligence</span></span>
         </button>
-
-        <nav className="hidden items-center gap-1 lg:flex" aria-label="Primary navigation">
-          {PRIMARY_PAGES.map(([id, label]) => <button key={id} onClick={() => onNavigate(id)} className={`tl-nav-link ${activeView === id ? 'is-active' : ''}`}>{label}</button>)}
-        </nav>
 
         <div className="flex min-w-0 items-center justify-end gap-1.5 sm:gap-2">
           <div className="relative min-w-0">
