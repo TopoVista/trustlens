@@ -86,3 +86,33 @@ test('matching report semantics required even for independently digest-valid uns
   globalThis.fetch=async()=>new Response(JSON.stringify(invalid));await assert.rejects(mod.queryKnowledge('fixture','query'),/not confirmed/);
  }
 });
+
+test('owned preview uses immutable fixed public offline cases without any network', async()=>{
+ const {isOwnedReviewPreview,getOfflinePublicDemoCase}=await import('./offlinePublicDemo.js');
+ const {createHash}=await import('node:crypto');
+ assert.equal(isOwnedReviewPreview({hostname:'trustlens-b04dbew6c-topovistas-projects.vercel.app',protocol:'https:'}),true);
+ assert.equal(isOwnedReviewPreview({hostname:'trustlens-git-review-trustlens-desk-r6-topovistas-projects.vercel.app',protocol:'https:'}),true);
+ for(const hostname of ['trustlens-alpha.vercel.app','localhost','trustlens-test-other-projects.vercel.app'])
+   assert.equal(isOwnedReviewPreview({hostname,protocol:'https:'}),false);
+ assert.equal(isOwnedReviewPreview({hostname:'trustlens-test-topovistas-projects.vercel.app',protocol:'http:'}),false);
+ const originalFetch=globalThis.fetch;
+ globalThis.fetch=()=>{throw new Error('Offline fixture must not fetch');};
+ try{
+   for(const id of ['review','missing','unrelated']){
+     const x=getOfflinePublicDemoCase(id);
+     assert.equal(x.retrieval_mode,'FIXED_SYNTHETIC');
+     const payload=JSON.parse(x.review_receipt.payload_json);
+     assert.equal(payload.scope,'PUBLIC_SYNTHETIC');
+     assert.equal(createHash('sha256').update(x.review_receipt.payload_json).digest('hex'),x.review_receipt.sha256);
+     assert.deepEqual(new Set(payload.source_candidates.map(c=>c.document_id)),new Set(['demo-official','demo-draft']));
+     x.answer='mutated';
+     assert.notEqual(getOfflinePublicDemoCase(id).answer,'mutated');
+   }
+   for(const path of ['../workspaces','review?token=private','/api/demo/review','__proto__','constructor','REVIEW',null,{},'missing/'])
+     assert.throws(()=>getOfflinePublicDemoCase(path),/Unknown demo case/);
+   const abort=new AbortController();abort.abort();
+   assert.throws(()=>getOfflinePublicDemoCase('review',abort.signal),/cancelled/);
+   const config=JSON.parse(readFileSync(new URL('../../vercel.json',import.meta.url),'utf8'));
+   assert.deepEqual(config.rewrites,[{source:'/(.*)',destination:'/index.html'}]);
+ }finally{globalThis.fetch=originalFetch;}
+});

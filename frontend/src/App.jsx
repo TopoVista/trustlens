@@ -19,7 +19,7 @@ import Footer from './components/Footer.jsx';
 import PublicSamplePanel from './components/PublicSamplePanel.jsx';
 import {createViewLoader,resourcesForView} from './utils/viewResources';
 import {
-  addWorkspaceRule, checkHealth, createWorkspace, getUserStorageInfo,
+  addWorkspaceRule, createWorkspace, getUserStorageInfo,
   getWorkspaceDiscoveries, getWorkspaceDocuments, getWorkspaceEntities,
   getWorkspaceGraph, getWorkspaceHealth, getWorkspaceRules, getWorkspaceTimeline, listWorkspaces,
   queryKnowledgeStream, setAuthContext, uploadDocument
@@ -79,6 +79,8 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
   const [loadedOwner,setLoadedOwner]=useState(null);
   const [workspaceLoad,setWorkspaceLoad]=useState({owner:null,status:'idle'});
   const [workspaceLoadAttempt,setWorkspaceLoadAttempt]=useState(0);
+  const restoreSelectionRef=useRef(null);
+  const [workspaceNotice,setWorkspaceNotice]=useState(null);
   const currentWorkspaceLoad=workspaceLoad.owner===ownerKey ? workspaceLoad.status : 'loading';
   const isCurrentOwner=canUsePrivate && loadedOwner===ownerKey;
   const safeWorkspace=isCurrentOwner ? activeWorkspace : null;
@@ -123,13 +125,13 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
     }
 
     setWorkspaceLoad({owner:ownerKey,status:'loading'});
+    setIsHealthy(null);
     setLoadedOwner(null);setWorkspaces([]);setActiveWorkspace(null);
     setQueryResult(null);setWorkspaceDocuments([]);setHealthData(null);setGraphData({nodes:[],edges:[],stats:{}});
     setEntitiesData(null);setTimelineData([]);setRules([]);setDiscoveries([]);setStorageStats(null);
     let cancelled = false;
     const isCurrent = () => !cancelled;
     setAuthContext(clerkUser?.id || 'default_user', getToken);
-    checkHealth().then((ok) => isCurrent() && setIsHealthy(ok));
     refreshStorageStats(isCurrent);
     loadWorkspaces(isCurrent);
     return () => { cancelled = true; };
@@ -153,7 +155,16 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
       setWorkspaceLoad({owner:ownerKey,status:'ready'});
       setLoadedOwner(ownerKey);
       setWorkspaces(list);
-      setActiveWorkspace(list[0] || null);
+      // An actual authenticated list success proves the backend is reachable;
+      // it is not a claim that all dependencies are healthy.
+      setIsHealthy(true);
+      const restore=restoreSelectionRef.current;
+      restoreSelectionRef.current=null;
+      if(restore){
+        const retained=list.find(item=>item.id===restore.id)||null;
+        setActiveWorkspace(retained);
+        if(restore.id&&!retained)setWorkspaceNotice('The previously selected workspace is no longer listed. It may have been lost after a temporary storage restart. No previous data was restored. Choose a current workspace, or re-add saved original sources.');
+      }else setActiveWorkspace(list[0] || null);
     } catch (err) {
       console.error('Failed to load workspaces:', err);
       if (isCurrent()) {
@@ -206,6 +217,17 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
     generation.current++;requestSequence.current++;requestRunning.current=false;
     setLoadedScope(null);setQueryResult(null);setIsIngestOpen(false);setIsQuerying(false);setPipelineStatus(null);setErrorMessage(null);
     setActiveWorkspace(workspace);
+  };
+  const refreshWorkspaceList=()=>{
+    if(!isCurrentOwner||ownerRef.current!==ownerKey)return;
+    // Explicitly recheck account inventory, not stale workspace endpoints.
+    // The server's existing list initialization may create a new empty default;
+    // never mistake it for a recovered record or select it silently.
+    restoreSelectionRef.current={id:activeIdRef.current};
+    generation.current++;requestSequence.current++;requestRunning.current=false;
+    setLoadedOwner(null);setLoadedScope(null);setQueryResult(null);setIsIngestOpen(false);setIsQuerying(false);setPipelineStatus(null);
+    setWorkspaceNotice(null);setWorkspaceLoad({owner:ownerKey,status:'loading'});
+    setWorkspaceLoadAttempt(v=>v+1);
   };
   const retryWorkspaceList=()=>{
     if(!canUsePrivate || currentWorkspaceLoad!=='error')return;
@@ -332,9 +354,8 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
         isHealthy={isHealthy}
         isClerkConfigured={isClerkConfigured}
         onRefresh={() => {
-          if (safeWorkspace) refreshWorkspaceData(safeWorkspace.id,activeView,true);
-          else if(canUsePrivate&&currentWorkspaceLoad==='error'){retryWorkspaceList();return;}
-          refreshStorageStats();
+          if(canUsePrivate&&currentWorkspaceLoad==='error')retryWorkspaceList();
+          else refreshWorkspaceList();
         }}
         activeView={activeView}
         onNavigate={navigateView}
@@ -365,6 +386,7 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
           {activeView==='query'&&safeWorkspace&&<button onClick={()=>setShowSample(v=>!v)} aria-expanded={showSample} className="tl-secondary mt-4 px-3 py-2 text-xs">Try a synthetic sample</button>}
           {activeView==='query' && showSample && <PublicSamplePanel/>}
           {activeView==='query'&&!canUsePrivate && <div className="mt-5 rounded-xl border border-[var(--tl-line-300)] p-4 text-sm" role="status">Sign in to access or create a private workspace. The synthetic sample above needs no account.</div>}
+          {isCurrentOwner&&workspaceNotice&&<div role="alert" className="mt-5 rounded-xl border border-[var(--tl-line-300)] p-4 text-sm">{workspaceNotice}</div>}
           {isCurrentOwner && errorMessage && <div className="mt-5 flex items-start gap-3 rounded-[18px] border border-trust-red/25 bg-trust-red-bg px-4 py-3 text-xs text-[#7c302b]"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><div><span className="font-bold">Action needed.</span> {errorMessage}</div></div>}
 
           <section key={activeView} className="tl-page">
@@ -390,7 +412,7 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
               {!isCurrentOwner && !canUsePrivate && <p className="p-5 text-sm text-[#6d665d]">Private evidence is available after signing in.</p>}
               {isCurrentOwner&&!safeWorkspace&&<p className="p-5 text-sm text-[#6d665d]">Choose or create a workspace using the workspace selector before opening private evidence.</p>}
               {isCurrentOwner&&safeWorkspace&&(!scopeReady||viewPending)&&<p role="status" className="p-4 text-sm text-trust-muted">Loading the requested evidence view…</p>}
-              {isCurrentOwner&&safeWorkspace&&scopeReady&&viewFailed&&<div role="status" className="p-4 text-sm">Some requested evidence could not be loaded. No empty result has been assumed. <button className="tl-secondary px-3 py-2" onClick={()=>void refreshWorkspaceData(safeWorkspace.id,activeView,true)}>Retry view</button></div>}
+              {isCurrentOwner&&safeWorkspace&&scopeReady&&viewFailed&&<div role="status" className="p-4 text-sm">Some requested evidence could not be loaded. No empty result has been assumed. <button className="tl-secondary px-3 py-2" onClick={refreshWorkspaceList}>Check workspaces and retry</button></div>}
               {isCurrentOwner && activeView === 'query' && <><QueryConsole key={scopeKey||"no-workspace"} onRunQuery={handleRunQuery} isLoading={scopeReady&&isQuerying} progressMessage={scopeReady?pipelineStatus:null} activeWorkspace={scopeReady?safeWorkspace:null} /><AnswerContractPanel data={visibleQuery} onFocusGraph={handleFocusGraphClaim} />{visibleQuery?.plan_trace?.length>0&&<details className="p-4"><summary className="text-sm font-semibold">Execution details</summary><SpecialistCanvas isExecuting={false} activePlanTrace={visibleQuery.plan_trace} intent={visibleQuery.intent} latencyMs={visibleQuery.latency_ms}/></details>}</>}
               {isCurrentOwner && viewReady && activeView === 'documents' && <DocumentLibrary documents={workspaceDocuments} activeWorkspace={activeWorkspace} />}
               {isCurrentOwner && viewReady && activeView === 'health' && <HealthAuditDashboard healthData={healthData} discoveries={discoveries} activeWorkspace={activeWorkspace} />}
