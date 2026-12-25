@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle, Download, ChevronDown, ChevronUp, FileText, GitBranch, GitCompare, HelpCircle, Layers, Quote, ShieldCheck } from 'lucide-react';
 import { toConfidencePercent } from '../utils/confidence';
 import './evidence-sheet.css';
@@ -42,12 +42,17 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
   const citationScope=useId();
   const [expanded, setExpanded] = useState(null);
   const [focusedCitation,setFocusedCitation]=useState(null);
+  const returnToComparison=useRef(false);
   useEffect(()=>{
-    setTab('answer');setExpanded(null);setFocusedCitation(null);
+    returnToComparison.current=false;setTab('answer');setExpanded(null);setFocusedCitation(null);
   },[data?.query,data?.review_receipt?.sha256]);
   useEffect(()=>{
     if(tab==='evidence' && focusedCitation!==null){
       const el=document.getElementById(citationScope+'-answer-citation-'+focusedCitation);
+      if(el){el.focus();el.scrollIntoView({block:'nearest'});}
+    } else if(tab==='contradictions' && returnToComparison.current){
+      returnToComparison.current=false;
+      const el=document.getElementById(citationScope+'-comparison-heading');
       if(el){el.focus();el.scrollIntoView({block:'nearest'});}
     }
   },[tab,focusedCitation,citationScope]);
@@ -119,13 +124,13 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
 
       <div className="tl-evidence-brief">
         <dl className="tl-evidence-metrics">
-          <div><dt>{extractive ? 'Question fields covered' : 'Reported confidence'}</dt><dd>{extractive ? coverage : confidencePercent}<span>%</span></dd></div>
+          <div><dt>{extractive ? 'Recognized fields addressed' : 'Reported confidence'}</dt><dd>{extractive ? coverage : confidencePercent}<span>%</span></dd></div>
           <div><dt>{extractive ? 'Exact excerpts' : 'Linked claims'}</dt><dd>{extractive ? evidence.length : supportedClaims}<span>{extractive ? '' : `/${claims.length}`}</span></dd></div>
           <div><dt>Source differences</dt><dd>{contradictions.length}</dd></div>
         </dl>
-        {extractive && <p className="tl-evidence-scope">Coverage counts only recognized question fields that the sources address, not truth or probability. {meta.candidates!==null && meta.candidates!==undefined ? `${meta.candidates} retrieved source candidate${meta.candidates===1?'':'s'}. ` : ''}Declared authority orders reports; it does not establish a prevailing value.</p>}
+        {extractive && <p className="tl-evidence-scope">This measures recognized question fields addressed by sources, not truth or confidence. {meta.candidates!==null && meta.candidates!==undefined ? `${meta.candidates} retrieved source candidate${meta.candidates===1?'':'s'}. ` : ''}Declared authority orders reports; it does not establish a prevailing value.</p>}
         {data.review_receipt && <div className="tl-evidence-receipt">
-          <p><strong>Unreviewed evidence receipt</strong><span>Includes the query and excerpts. Unsigned digest detects changes, not authenticity.</span></p>
+          <p><strong>Unreviewed evidence receipt</strong><span>Includes the query and excerpts. The unsigned digest can detect changes to included content; it does not prove authenticity.</span></p>
           <button type="button" className="tl-evidence-action" onClick={exportReceipt}><Download aria-hidden="true"/>Download receipt</button>
         </div>}
         {data.review_receipt && <ReceiptIntegrityVerifier key={data.review_receipt.sha256} />}
@@ -138,7 +143,7 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
 
       {tab==='answer' && <div className="tl-evidence-view">
         {nextAction&&<aside className="tl-evidence-unknown"><HelpCircle aria-hidden="true"/><div><h4>{data.response_status === 'INSUFFICIENT_EVIDENCE' ? 'Cannot determine from the supplied sources' : 'Resolve the next evidence gap'}</h4><p>{nextAction}</p></div></aside>}
-        {contradictions.length>0 && <><div className="tl-evidence-section-head"><h4>Compare competing reports</h4><p>Exact passages from retrieved sources. Review before deciding.</p></div>{comparisons()}</>}
+        {contradictions.length>0 && <><div className="tl-evidence-section-head"><h4>Compare reported values</h4><p>Review each quoted passage and its source before deciding.</p></div>{comparisons()}</>}
         {unknowns.length>0 && <aside className="tl-evidence-unknown"><HelpCircle aria-hidden="true"/><div><h4>What remains uncertain</h4><ul>{unknowns.map((item,index)=><li key={index}>{typeof item==='string'?item:item.summary || item.question}</li>)}</ul></div></aside>}
         {contradictions.length>0 ?
           <details className="tl-evidence-original"><summary>Complete source summary</summary><div className="tl-evidence-answer">{answer?answerWithLinks:'No grounded conclusion could be synthesized.'}</div></details> :
@@ -163,13 +168,13 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
       </div>}
 
       {tab==='evidence' && <div className="tl-evidence-view">
-        <div className="tl-evidence-section-head"><h4>Exact source passages</h4><p>Open provenance to inspect document and chunk identifiers, original offsets and fingerprint.</p></div>
+        <div className="tl-evidence-section-head"><h4>Exact source passages</h4><p>Open source details to inspect document and chunk identifiers, original offsets and fingerprint.</p>{focusedCitation!==null&&contradictions.length>0&&<button type="button" className="tl-evidence-action secondary" onClick={()=>{returnToComparison.current=true;setFocusedCitation(null);setTab('contradictions');}}>Back to comparisons</button>}</div>
         {!evidence.length?<EmptyState text="No source passages were returned for this answer."/>:evidence.map((item,index)=>{
           const id=citationId(item,index+1);
           return <article key={item.id||id} id={`${citationScope}-answer-citation-${id}`} tabIndex={-1} className={`tl-evidence-source ${focusedCitation===id?'is-focused':''}`}>
             <header><div><span className="tl-evidence-label"><Quote aria-hidden="true"/>Excerpt {id}</span><h5>{sourceName(item)}</h5>{sourceMeta(item)&&<p className="tl-evidence-meta">{sourceMeta(item)}</p>}</div></header>
             <blockquote>{sourcePassage(item)||'No passage preview available.'}</blockquote>
-            {item.document_id||item.chunk_id||item.chunk_sha256||Number.isInteger(item.span_start)?<details className="tl-evidence-provenance"><summary>Source provenance</summary><dl>
+            {item.document_id||item.chunk_id||item.chunk_sha256||Number.isInteger(item.span_start)?<details className="tl-evidence-provenance"><summary>Source details</summary><dl>
               {item.filename&&<><dt>File</dt><dd>{item.filename}</dd></>}
               {item.document_id&&<><dt>Document ID</dt><dd>{item.document_id}</dd></>}
               {item.chunk_id&&<><dt>Chunk ID</dt><dd>{item.chunk_id}</dd></>}
@@ -179,7 +184,7 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
           </article>
         })}
       </div>}
-      {tab==='contradictions' && <div className="tl-evidence-view"><div className="tl-evidence-section-head"><h4>Compare competing reports</h4><p>Different source reports are not an independent factual verdict.</p></div>{comparisons()}</div>}
+      {tab==='contradictions' && <div className="tl-evidence-view"><div className="tl-evidence-section-head"><h4 id={`${citationScope}-comparison-heading`} className="tl-evidence-return-heading" tabIndex={-1}>Compare reported values</h4><p>Different source reports are not an independent factual verdict.</p></div>{comparisons()}</div>}
     </section>
   );
 }

@@ -32,7 +32,7 @@ test('review sheet preserves exact competing reports and honest scope',()=>{
   assert.match(source,/item\.claim_a/);
   assert.match(source,/item\.claim_b/);
   assert.match(source,/Report \{i===0\?'A':'B'\}/);
-  assert.match(source,/not truth or probability/);
+  assert.match(source,/not truth or confidence/);
   assert.match(source,/What remains uncertain/);
   assert.match(source,/complete source summary/i);
 });
@@ -45,8 +45,10 @@ test('review sheet retains source navigation/provenance and unsigned receipt exp
   assert.match(source,/aria-expanded=\{isOpen\}/);
   assert.match(source,/item\.chunk_sha256/);
   assert.match(source,/item\.span_start/);
+  assert.match(source,/Back to comparisons/);
+  assert.match(source,/Source details/);
   assert.match(source,/JSON\.stringify\(data\.review_receipt, null, 2\)/);
-  assert.match(source,/Unsigned digest detects changes, not authenticity/);
+  assert.match(source,/unsigned digest can detect changes to included content; it does not prove authenticity/);
 });
 
 test('source differences separate notices from review-required discrepancies',()=>{

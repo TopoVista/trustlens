@@ -55,6 +55,8 @@
 .tl-evidence-original .tl-evidence-answer{padding:.8rem;border-top:1px solid var(--tl-line-300)}
 .tl-evidence-source{padding:1rem;display:grid;gap:.7rem;scroll-margin-top:6rem}
 .tl-evidence-source.is-focused{border:2px solid var(--tl-clay-700)}
+.tl-evidence-return-heading{scroll-margin-top:6rem}
+.tl-evidence-return-heading:focus-visible{outline:2px solid var(--tl-clay-700);outline-offset:3px}
 .tl-evidence-provenance dl{margin:0;padding:.65rem .8rem;border-top:1px solid var(--tl-line-300);display:grid;gap:.2rem;font:11px/1.6 "DM Mono",monospace}
 .tl-evidence-provenance dt{color:var(--tl-ink-600);font-weight:700}
 .tl-evidence-provenance dd{margin:0 0 .55rem;overflow-wrap:anywhere}
