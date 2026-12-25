@@ -355,7 +355,7 @@ def evidence_answer(query:str,chunks:list[dict],*,comparisons=None)->dict:
             explanation="Different reported values; compare status, date and authority before deciding." if kind=="VALUE_DISCREPANCY" else "The sources report different lifecycle states; this is not proof of a factual contradiction."
             conflicts.append({"claim_a":top["source"]["passage"],"doc_a":top["source"]["source"],"claim_b":other["source"]["passage"],"doc_b":other["source"]["source"],"cause":kind,"field":field,"explanation":explanation,"severity":"HIGH" if kind=="VALUE_DISCREPANCY" else "NOTICE","citation_ids":[rid,oid],"authority_a":top["source"]["authority_level"],"authority_b":other["source"]["authority_level"],"resolution":"REVIEW_REQUIRED"})
             lines.append(f"Other report ({other['source']['authority_level']}, {other['qualifier'].lower()}) [{oid}]: {other['source']['passage']}")
-            # The retrieved candidate set is already bounded to six chunks.
+            # The selected retrieval candidate set is bounded by the planner.
             # Preserve all unique differing reports, including same-document spans.
     if not lines: answer="Insufficient evidence in the workspace to answer this question."
     else:

@@ -57,7 +57,11 @@ class AnalysisPlanner:
 
         # 1. Base Retrieval
         await report("Searching the workspace for relevant source passages.")
-        retrieved_chunks = self.retriever.retrieve(workspace_id, query, k=6)
+        from app.knowledge.retrieval_expansion import BASE_LIMIT, SCAN_LIMIT, expand_missing_fields
+        ranked = self.retriever.retrieve(workspace_id, query, k=BASE_LIMIT + SCAN_LIMIT)
+        retrieved_chunks, inspected = expand_missing_fields(query, ranked)
+        if inspected:
+            plan_trace.append(f"Inspected {inspected} additional ranked passages for missing report fields; retained {len(retrieved_chunks)-min(BASE_LIMIT,len(ranked))}.")
         plan_trace.append(f"Retrieved {len(retrieved_chunks)} relevant source passages via local feature-hash and keyword search (no remote model)")
         await report(f"Retrieved {len(retrieved_chunks)} relevant source passage(s).")
 
