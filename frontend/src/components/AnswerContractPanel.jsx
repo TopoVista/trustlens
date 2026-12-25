@@ -59,7 +59,7 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
   const confidencePercent = toConfidencePercent(confidence);
   const supportedClaims = claims.filter((claim) => claim.status?.toUpperCase() === 'SUPPORTED').length;
   const meta=receiptMeta(data.review_receipt);
-  const reviewLabel = data.response_status === 'INSUFFICIENT_EVIDENCE' ? 'Insufficient evidence' :
+  const reviewLabel = data.response_status === 'INSUFFICIENT_EVIDENCE' ? 'Cannot determine' :
     data.response_status === 'PARTIAL' ? 'Review required' : extractive ? 'Evidence reported' : 'Answer review';
   const reviewTone = data.response_status === 'EVIDENCE_REPORTED' ? 'reported' : 'review';
   const nextAction=nextEvidenceAction(data);
@@ -119,11 +119,11 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
 
       <div className="tl-evidence-brief">
         <dl className="tl-evidence-metrics">
-          <div><dt>{extractive ? 'Recognized-field coverage' : 'Reported confidence'}</dt><dd>{extractive ? coverage : confidencePercent}<span>%</span></dd></div>
+          <div><dt>{extractive ? 'Question fields covered' : 'Reported confidence'}</dt><dd>{extractive ? coverage : confidencePercent}<span>%</span></dd></div>
           <div><dt>{extractive ? 'Exact excerpts' : 'Linked claims'}</dt><dd>{extractive ? evidence.length : supportedClaims}<span>{extractive ? '' : `/${claims.length}`}</span></dd></div>
           <div><dt>Source differences</dt><dd>{contradictions.length}</dd></div>
         </dl>
-        {extractive && <p className="tl-evidence-scope">Coverage counts recognized question fields, not truth or probability. {meta.candidates!==null && meta.candidates!==undefined ? `${meta.candidates} retrieved source candidate${meta.candidates===1?'':'s'}. ` : ''}Declared authority orders reports; it does not establish a prevailing value.</p>}
+        {extractive && <p className="tl-evidence-scope">Coverage counts only recognized question fields that the sources address, not truth or probability. {meta.candidates!==null && meta.candidates!==undefined ? `${meta.candidates} retrieved source candidate${meta.candidates===1?'':'s'}. ` : ''}Declared authority orders reports; it does not establish a prevailing value.</p>}
         {data.review_receipt && <div className="tl-evidence-receipt">
           <p><strong>Unreviewed evidence receipt</strong><span>Includes the query and excerpts. Unsigned digest detects changes, not authenticity.</span></p>
           <button type="button" className="tl-evidence-action" onClick={exportReceipt}><Download aria-hidden="true"/>Download receipt</button>
@@ -137,7 +137,7 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
       </nav>
 
       {tab==='answer' && <div className="tl-evidence-view">
-        {nextAction&&<aside className="tl-evidence-unknown"><HelpCircle aria-hidden="true"/><div><h4>Resolve the next evidence gap</h4><p>{nextAction}</p></div></aside>}
+        {nextAction&&<aside className="tl-evidence-unknown"><HelpCircle aria-hidden="true"/><div><h4>{data.response_status === 'INSUFFICIENT_EVIDENCE' ? 'Cannot determine from the supplied sources' : 'Resolve the next evidence gap'}</h4><p>{nextAction}</p></div></aside>}
         {contradictions.length>0 && <><div className="tl-evidence-section-head"><h4>Compare competing reports</h4><p>Exact passages from retrieved sources. Review before deciding.</p></div>{comparisons()}</>}
         {unknowns.length>0 && <aside className="tl-evidence-unknown"><HelpCircle aria-hidden="true"/><div><h4>What remains uncertain</h4><ul>{unknowns.map((item,index)=><li key={index}>{typeof item==='string'?item:item.summary || item.question}</li>)}</ul></div></aside>}
         {contradictions.length>0 ?
