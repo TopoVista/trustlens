@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import KnowledgeHeader from './components/KnowledgeHeader.jsx';
 import QueryConsole from './components/QueryConsole.jsx';
+import ImpactDesk from './impact/ImpactDesk.jsx';
 import SpecialistCanvas from './components/SpecialistCanvas.jsx';
 import AnswerContractPanel from './components/AnswerContractPanel.jsx';
 import HealthAuditDashboard from './components/HealthAuditDashboard.jsx';
@@ -25,9 +26,10 @@ import {
   queryKnowledgeStream, setAuthContext, uploadDocument
 } from './api.js';
 
-const COMPACT_VIEW_LABELS = { query: 'Review', documents: 'Sources', health: 'Health', graph: 'Map', rules: 'Rules' };
+const COMPACT_VIEW_LABELS = { impact: 'Impact', query: 'Review', documents: 'Sources', health: 'Health', graph: 'Map', rules: 'Rules' };
 
 const VIEWS = [
+  { id: 'impact', label: 'Policy impact', icon: GitBranch },
   { id: 'query', label: 'Verify an answer', icon: Sparkles },
   { id: 'documents', label: 'Documents', icon: FileText },
   { id: 'health', label: 'Evidence health', icon: ShieldCheck },
@@ -36,7 +38,8 @@ const VIEWS = [
 ];
 
 const VIEW_PATHS = {
-  query: '/',
+  impact: '/',
+  query: '/ask',
   documents: '/documents',
   health: '/health',
   graph: '/map',
@@ -44,9 +47,10 @@ const VIEW_PATHS = {
 };
 
 function viewFromLocation() {
-  if (typeof window === 'undefined') return 'query';
+  if (typeof window === 'undefined') return 'impact';
+  if(window.location.pathname==='/impact') return 'impact';
   const entry = Object.entries(VIEW_PATHS).find(([, path]) => path === window.location.pathname);
-  return entry?.[0] || 'query';
+  return entry?.[0] || 'impact';
 }
 
 function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = null, isAuthReady = true }) {
@@ -313,6 +317,10 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
 
       <main className="flex-1 pb-14">
         <div className="tl-shell">
+          {activeView==='impact' ? <>
+            <nav aria-label="Workspace pages" className="tl-tab-row border-b border-[var(--tl-line-300)]">{VIEWS.map(({id,label,icon:Icon})=><button key={id} data-guide-id={`nav-${id}`} onClick={()=>navigateView(id)} aria-current={activeView===id?'page':undefined} aria-label={label} className={`tl-tab ${activeView===id?'is-active':''}`}><Icon aria-hidden="true" className="h-3.5 w-3.5"/><span className="tl-nav-long">{label}</span><span aria-hidden="true" className="tl-nav-compact">{COMPACT_VIEW_LABELS[id]}</span></button>)}</nav>
+            <ImpactDesk />
+          </> : <>
           <div className="tl-desk-context">
             <div className="tl-desk-context-main"><span className="tl-desk-path">Workspace / {safeWorkspace?.name || 'Evidence desk'}</span>
               <h1>{activeView === 'query' ? 'Evidence review' : VIEWS.find(view => view.id === activeView)?.label}</h1>
@@ -344,13 +352,14 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
               {isCurrentOwner && activeView === 'rules' && <SemanticRulesManager rules={rules} onAddRule={handleAddRule} activeWorkspace={activeWorkspace} />}
             </div>
           </section>
+          </>}
         </div>
       </main>
 
       <IngestionModal isOpen={isIngestOpen} onClose={() => setIsIngestOpen(false)} onIngest={handleIngestDocument} activeWorkspace={safeWorkspace} storageStats={isCurrentOwner ? storageStats : null} />
       <ArchitectureModal isOpen={isArchitectureOpen} onClose={() => setIsArchitectureOpen(false)} />
       <Footer />
-      <GuideChat context={{ view: activeView, documents: isCurrentOwner ? workspaceDocuments.length : 0, hasGraph: isCurrentOwner && graphData.nodes.length > 0 }} onAction={handleGuideAction} />
+      {activeView!=='impact'&&<GuideChat context={{ view: activeView, documents: isCurrentOwner ? workspaceDocuments.length : 0, hasGraph: isCurrentOwner && graphData.nodes.length > 0 }} onAction={handleGuideAction} />}
     </div>
   );
 }
