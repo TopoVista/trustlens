@@ -19,7 +19,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.knowledge.user_storage import UserKnowledgeContext, get_user_context
-from app.api.pinned_jwks import KID_PATTERN, resolve_pinned_key
+from app.api.pinned_jwks import KID_PATTERN, parse_public_jwks, resolve_pinned_key
 
 logger = logging.getLogger("trustlens.auth")
 
@@ -124,6 +124,52 @@ def _trusted_config():
     if not issuer or not parties or not all(_https_origin(p) for p in parties):
         return None
     return issuer, parties
+
+
+def probe_live_jwks() -> str:
+    """Operator-only readiness check during a temporary pin.
+
+    It never verifies a user token, changes the configured pin, or alters
+    authorization decisions. Only a fresh HTTPS retrieval from the trusted
+    configured issuer is compared with the configured public material.
+    """
+    config = _trusted_config()
+    if AUTH_MODE == "dev" or not _pinned_jwks_requested() or not config:
+        return "LIVE_JWKS_PROBE_NOT_CONFIGURED"
+    issuer, _ = config
+    if JWT_SECRET or JWT_PINNED_JWKS_ISSUER != issuer:
+        return "LIVE_JWKS_PROBE_PIN_INVALID"
+    try:
+        pinned = parse_public_jwks(JWT_PINNED_JWKS)
+    except (TypeError, ValueError, UnicodeError, RecursionError, OverflowError):
+        return "LIVE_JWKS_PROBE_PIN_INVALID"
+    try:
+        import jwt
+        # No shared verifier state: the probe must prove a fresh fetch, not
+        # report a cached result. Same URL and timeout as normal verification.
+        client = jwt.PyJWKClient(
+            issuer + "/.well-known/jwks.json", cache_keys=False,
+            cache_jwk_set=False, timeout=4,
+        )
+        keyset = client.get_jwk_set(refresh=True)
+    except Exception:
+        return "LIVE_JWKS_PROBE_UNAVAILABLE"
+    try:
+        actual = {}
+        for jwk in keyset.keys:
+            if jwk.algorithm_name != "RS256" or jwk.public_key_use not in ("sig", None):
+                continue
+            if jwk.key_id in actual or not isinstance(jwk.key_id, str):
+                return "LIVE_JWKS_PROBE_INVALID"
+            actual[jwk.key_id] = jwk.key.public_numbers()
+        if not actual:
+            return "LIVE_JWKS_PROBE_INVALID"
+        expected = {kid: key.public_numbers() for kid, key in pinned.items()}
+        return ("LIVE_JWKS_PROBE_MATCH" if actual == expected
+                else "LIVE_JWKS_PROBE_DIFFERENT")
+    except (AttributeError, TypeError, ValueError):
+        return "LIVE_JWKS_PROBE_INVALID"
+
 
 def _get_verification_key(issuer: str, kid: str):
     if _pinned_jwks_requested():

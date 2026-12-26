@@ -1,3 +1,4 @@
+import asyncio
 import os
 import logging
 from pathlib import Path
@@ -60,8 +61,26 @@ async def lifespan(app: FastAPI):
         logger.exception("Failed to ensure default knowledge schema; "
                          "endpoints will retry initialization on demand.")
     logger.info("TrustLens API startup. Allowed CORS origins: %s", allowed_origins)
-    yield
-    logger.info("TrustLens API shutdown.")
+    # One bounded background check; no private data, token, or auth-mode changes.
+    from app.api.auth import AUTH_MODE, _pinned_jwks_requested, probe_live_jwks
+    async def log_jwks_readiness():
+        try:
+            category = await asyncio.wait_for(asyncio.to_thread(probe_live_jwks), timeout=6)
+            logger.info("Issuer public-key readiness: category=%s", category)
+        except asyncio.TimeoutError:
+            logger.warning("Issuer public-key readiness: category=LIVE_JWKS_PROBE_TIMEOUT")
+    probe = (asyncio.create_task(log_jwks_readiness())
+             if AUTH_MODE != "dev" and _pinned_jwks_requested() else None)
+    try:
+        yield
+    finally:
+        if probe is not None and not probe.done():
+            probe.cancel()
+            try:
+                await probe
+            except asyncio.CancelledError:
+                pass
+        logger.info("TrustLens API shutdown.")
 
 
 app = FastAPI(

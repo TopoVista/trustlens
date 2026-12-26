@@ -26,11 +26,13 @@ class AnalysisPlanner:
         q = query.lower()
         if q.startswith("why") or "reason" in q or "cause" in q or "why did" in q:
             return "WHY_ANALYSIS"
+        elif "difference between" in q:
+            return "COMPARISON_QUERY"
         elif "contradict" in q or "conflict" in q or "disagree" in q or "differ" in q:
             return "CONTRADICTION_QUERY"
         elif "missing" in q or "gap" in q or "don't know" in q or "blind spot" in q or "unknown" in q:
             return "GAP_QUERY"
-        elif "compare" in q or "difference between" in q or "versus" in q or " vs " in q:
+        elif "compare" in q or "versus" in q or " vs " in q:
             return "COMPARISON_QUERY"
         elif "pattern" in q or "trend" in q or "anomaly" in q or "what should i know" in q:
             return "DISCOVERY_QUERY"
@@ -118,19 +120,35 @@ class AnalysisPlanner:
                 plan_trace.append(f"Constructed chronological timeline ({len(events)} temporal anchors)")
             await report(f"Completed timeline review with {len(events)} temporal anchor(s).")
 
-        if intent == "COMPARISON_QUERY" and len(retrieved_chunks) >= 2:
-            await report("Comparing the most relevant source passages.")
-            comparison_agent = self.registry.get("comparison_agent")
-            first, second = retrieved_chunks[:2]
-            comparison_res = await comparison_agent.analyze(workspace_id, {
-                "doc_a_text": first.get("text", ""),
-                "doc_b_text": second.get("text", ""),
-                "doc_a_title": first.get("document_title", "Source A"),
-                "doc_b_title": second.get("document_title", "Source B"),
-            })
-            comparisons = comparison_res.get("differences", [])
-            plan_trace.append(f"Compared {len(comparisons)} substantive source differences")
-            await report(f"Completed comparison with {len(comparisons)} substantive difference(s).")
+        comparison_unavailable = False
+        if intent == "COMPARISON_QUERY":
+            # Retrieval ranks passages, not documents. Never mistake two chunks
+            # from one source (or an unidentified source) for two documents.
+            candidates = {}
+            for chunk in retrieved_chunks:
+                document_id = chunk.get("document_id")
+                if isinstance(document_id, str) and document_id.strip() and chunk.get("text", "").strip():
+                    candidates.setdefault(document_id, chunk)
+                if len(candidates) == 2:
+                    break
+            if len(candidates) < 2:
+                comparison_unavailable = True
+                message = "Comparison requires retrieved passages from at least two distinct documents."
+                plan_trace.append(message)
+                await report(message)
+            else:
+                await report("Comparing the most relevant source passages.")
+                comparison_agent = self.registry.get("comparison_agent")
+                first, second = candidates.values()
+                comparison_res = await comparison_agent.analyze(workspace_id, {
+                    "doc_a_text": first.get("text", ""),
+                    "doc_b_text": second.get("text", ""),
+                    "doc_a_title": first.get("document_title", "Source A"),
+                    "doc_b_title": second.get("document_title", "Source B"),
+                })
+                comparisons = comparison_res.get("differences", [])
+                plan_trace.append(f"Compared two retrieved documents; found {len(comparisons)} candidate differences")
+                await report(f"Completed passage comparison with {len(comparisons)} candidate difference(s).")
 
         if intent == "DISCOVERY_QUERY":
             await report("Scanning the retrieved sources for cross-document patterns.")
@@ -159,6 +177,13 @@ class AnalysisPlanner:
             "patterns": patterns,
             "semantic_rules": semantic_rules
         })
+
+        if comparison_unavailable:
+            unknown = "Comparison requires retrieved passages from at least two distinct documents."
+            synthesis_res["unknowns"] = [*synthesis_res["unknowns"], unknown]
+            synthesis_res["answer"] += "\nUnresolved: " + unknown
+            if synthesis_res.get("response_status") == "EVIDENCE_REPORTED":
+                synthesis_res["response_status"] = "PARTIAL"
 
         total_ms = round((time.perf_counter() - start_time) * 1000, 1)
         await report("Packaging the answer contract and linked evidence for review.")
