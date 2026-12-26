@@ -283,15 +283,28 @@ def aligned_numeric_comparison(query, chunks):
     # Avoid silently picking one pair out of a larger retrieved document set.
     if len(by_doc)!=2:return None
     titles=[group[0].get("document_title","") for group in by_doc.values()]
-    title_terms=set().union(*(tokens(title) for title in titles))
-    explicitly_named=[title for title in titles if title and re.search(r"(?<![\w])"+re.escape(title)+r"(?![\w])",query,re.I)]
+    # A document identity must not have conflicting retrieved titles.
+    if any(any(c.get("document_title","") != group[0].get("document_title","")
+               for c in group) for group in by_doc.values()):return None
+    title_matches=[re.compile(r"(?<![\w])"+re.escape(title)+r"(?![\w])",re.I)
+                   for title in titles if title]
+    explicitly_named=[m for m in title_matches if m.search(query)]
     if len(explicitly_named)==1:return None
-    # Do not answer v1 versus v2 using retrieved v1 and v3 instead.
+    # Bind each requested version to a separate, unambiguous document title.
     versions=re.compile(r"\b(?:v|version\s*)\d+(?:\.\d+)?\b",re.I)
-    requested_versions={re.sub(r"\s+","",v.casefold()).replace("version","v") for v in versions.findall(query)}
-    retrieved_versions={re.sub(r"\s+","",v.casefold()).replace("version","v") for v in versions.findall(" ".join(titles))}
-    if requested_versions and not requested_versions.issubset(retrieved_versions):return None
-    terms=tokens(query)-title_terms-COMPARISON_QUERY_WORDS
+    def version_set(text):
+        return {re.sub(r"\s+","",v.casefold()).replace("version","v") for v in versions.findall(text)}
+    requested_versions=version_set(query)
+    if requested_versions:
+        per_document=[version_set(title) for title in titles]
+        if len(requested_versions)!=2 or any(len(v)!=1 for v in per_document):return None
+        if set().union(*per_document)!=requested_versions:return None
+    # Strip only explicitly named title spans, not arbitrary topic words
+    # shared by the query and a title. Remaining topics must be in both excerpts.
+    topical_query=query
+    for pattern in sorted(explicitly_named,key=lambda p:len(p.pattern),reverse=True):
+        topical_query=pattern.sub(" ",topical_query)
+    terms=tokens(versions.sub(" ",topical_query))-COMPARISON_QUERY_WORDS
     # Only broad comparisons or clearly matching topics qualify. Refuse an
     # inferred explanation, approval, current value or temporal adjudication.
     intent_check=re.sub(r"^how (?:does|did|do) (?=[^?.;]{0,160}\bdiffer(?:s|ed)?\b)", "", query, flags=re.I)

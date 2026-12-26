@@ -109,7 +109,7 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
       <header className="tl-evidence-header">
         <div className="tl-evidence-question">
           <div className="tl-evidence-label"><FileText aria-hidden="true"/>{extractive ? 'Evidence review sheet' : 'Answer review'}</div>
-          <h3 className="mt-2 whitespace-normal break-words [overflow-wrap:anywhere] text-xl font-semibold tracking-[-.025em]" id={`${citationScope}-review-heading`}>{query}</h3>
+          <h3 className="mt-2 whitespace-normal break-words [overflow-wrap:anywhere] text-xl font-semibold tracking-[-.025em]" id={`${citationScope}-review-heading`} tabIndex={-1}>{query}</h3>
         </div>
         <span className={`tl-evidence-chip ${reviewTone}`}><ShieldCheck aria-hidden="true"/>{reviewLabel}</span>
       </header>

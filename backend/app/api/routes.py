@@ -5,9 +5,10 @@ import sys
 import logging
 from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Depends, Query, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, JSONResponse
 from app.api.auth import AuthUser, enforce_workspace_ownership, get_current_user, get_current_user_context
 from app.knowledge.user_storage import UserKnowledgeContext, get_user_storage_stats
+from app.knowledge.db import WorkspaceStorageUnavailable
 from app.api.schemas import (
     HealthResponse,
     WorkspaceCreate,
@@ -50,23 +51,30 @@ def health_check():
 
 @router.get("/health/ready")
 def readiness_check():
-    """
-    Readiness probe: verifies the process can serve requests and that the
-    knowledge database is reachable. Performs no model loading and no
-    external API calls, so it is safe to poll frequently.
-    """
+    """Check the actual selected database without DDL or model calls."""
+    from app.knowledge.db import get_db_connection, using_postgres, DEFAULT_DB_PATH
+    from pathlib import Path
+    import os
+    backend = "postgres" if using_postgres() else "sqlite"
     db_ok = False
     try:
-        from app.knowledge.db import ensure_schema, DEFAULT_DB_PATH
-        ensure_schema()
-        db_ok = DEFAULT_DB_PATH.exists()
-    except Exception:  # noqa: BLE001 - readiness must never raise
-        logger.exception("Readiness check: knowledge database unavailable.")
-    return {
+        # Do not create a local database merely to satisfy readiness. A
+        # configured Postgres connection never falls back to local storage.
+        if backend == "postgres" or Path(os.getenv("TRUSTLENS_DB_PATH", str(DEFAULT_DB_PATH))).is_file():
+            conn = get_db_connection()
+            try:
+                conn.execute("SELECT id FROM workspaces LIMIT 1").fetchone()
+                db_ok = True
+            finally:
+                conn.close()
+    except Exception:
+        logger.warning("Readiness check: knowledge database unavailable.")
+    return JSONResponse(status_code=200 if db_ok else 503, content={
         "status": "ready" if db_ok else "degraded",
         "version": "2.0.0",
         "database": db_ok,
-    }
+        "storage_backend": backend,
+    })
 
 
 def _read_rss_mb() -> Optional[float]:
@@ -394,6 +402,8 @@ async def query_workspace(
     try:
         response = await ctx.planner.execute_plan(workspace_id, request.query)
         return response
+    except WorkspaceStorageUnavailable:
+        raise
     except Exception as e:
         logger.error("Workspace query error: %s", e, exc_info=True)
         raise HTTPException(
@@ -428,6 +438,8 @@ async def stream_workspace_query(
                     workspace_id, request.query, on_progress=report
                 )
                 await updates.put(("result", result))
+            except WorkspaceStorageUnavailable:
+                await updates.put(("error", {"message": "Workspace storage is temporarily unavailable.", "code": "WORKSPACE_STORAGE_UNAVAILABLE"}))
             except Exception:  # noqa: BLE001 - avoid streaming internal details
                 logger.exception("Workspace query stream error")
                 await updates.put(("error", {"message": "Knowledge query failed."}))

@@ -4,7 +4,8 @@ import logging
 from pathlib import Path
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 # Load environment variables before importing routes.  Route imports resolve
@@ -19,6 +20,7 @@ for env_path in [
         load_dotenv(dotenv_path=env_path, override=False)
 
 from app.api.routes import router
+from app.knowledge.db import WorkspaceStorageUnavailable
 
 # Configure logging
 logging.basicConfig(
@@ -57,9 +59,9 @@ async def lifespan(app: FastAPI):
         from app.knowledge.db import ensure_schema
         ensure_schema()
         logger.info("Default knowledge schema ensured.")
-    except Exception:
-        logger.exception("Failed to ensure default knowledge schema; "
-                         "endpoints will retry initialization on demand.")
+    except Exception as exc:
+        logger.warning("Failed to initialize knowledge schema (%s); authorized access may retry.",
+                       type(exc).__name__)
     logger.info("TrustLens API startup. Allowed CORS origins: %s", allowed_origins)
     # One bounded background check; no private data, token, or auth-mode changes.
     from app.api.auth import AUTH_MODE, _pinned_jwks_requested, probe_live_jwks
@@ -98,5 +100,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.exception_handler(WorkspaceStorageUnavailable)
+async def workspace_storage_unavailable(_request: Request, _exc: WorkspaceStorageUnavailable):
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Workspace storage is temporarily unavailable. Verify existing state before retrying uncertain changes.",
+                 "code": "WORKSPACE_STORAGE_UNAVAILABLE"},
+    )
+
 
 app.include_router(router)

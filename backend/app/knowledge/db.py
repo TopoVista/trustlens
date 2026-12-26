@@ -7,12 +7,33 @@ user documents.
 import os
 import sqlite3
 import logging
+import threading
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
 logger = logging.getLogger("trustlens.knowledge.db")
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "trustlens_knowledge.db"
+_PG_SCHEMA_LOCK = threading.Lock()
+_PG_SCHEMA_READY = False
+
+
+class WorkspaceStorageUnavailable(RuntimeError):
+    """The configured managed database is currently unable to serve an operation."""
+
+
+def _pg_call(operation, *args, **kwargs):
+    # Do not replay uncertain writes or leak a connector error containing its
+    # connection string, query, or parameters.
+    try:
+        return operation(*args, **kwargs)
+    except Exception as exc:
+        import psycopg
+        operational = getattr(psycopg, "OperationalError", None)
+        if operational is not None and isinstance(exc, operational):
+            raise WorkspaceStorageUnavailable("Workspace storage is temporarily unavailable.") from None
+        raise
 
 
 def using_postgres() -> bool:
@@ -24,8 +45,11 @@ class _PostgresRow(dict):
     """Dict-like row with SQLite-compatible numeric indexing."""
 
     def __init__(self, columns: list[str], values: tuple[Any, ...]):
-        super().__init__(zip(columns, values))
-        self._values = values
+        # SQLite returns TIMESTAMP as text; psycopg returns datetime. Preserve
+        # the existing JSON/string and numeric-index contract of the repository.
+        converted = tuple(value.isoformat(sep=" ") if isinstance(value, datetime) else value for value in values)
+        super().__init__(zip(columns, converted))
+        self._values = converted
 
     def __getitem__(self, key: Any) -> Any:
         return self._values[key] if isinstance(key, int) else super().__getitem__(key)
@@ -40,16 +64,16 @@ class _PostgresCursor:
         # Repository queries use SQLite qmark parameters. None of the SQL
         # strings contain literal question marks, so this is a safe dialect
         # translation for the shared repository API.
-        self._cursor.execute(query.replace("?", "%s"), params or ())
+        _pg_call(self._cursor.execute, query.replace("?", "%s"), params or ())
         self._columns = [column.name for column in self._cursor.description or []]
         return self
 
     def fetchone(self):
-        row = self._cursor.fetchone()
+        row = _pg_call(self._cursor.fetchone)
         return _PostgresRow(self._columns, row) if row is not None else None
 
     def fetchall(self):
-        return [_PostgresRow(self._columns, row) for row in self._cursor.fetchall()]
+        return [_PostgresRow(self._columns, row) for row in _pg_call(self._cursor.fetchall)]
 
 
 class _PostgresConnection:
@@ -59,13 +83,13 @@ class _PostgresConnection:
         self._connection = connection
 
     def cursor(self):
-        return _PostgresCursor(self._connection.cursor())
+        return _PostgresCursor(_pg_call(self._connection.cursor))
 
     def execute(self, query: str, params: Optional[tuple[Any, ...]] = None):
         return self.cursor().execute(query, params)
 
     def commit(self) -> None:
-        self._connection.commit()
+        _pg_call(self._connection.commit)
 
     def close(self) -> None:
         self._connection.close()
@@ -74,11 +98,18 @@ class _PostgresConnection:
         return self
 
     def __exit__(self, exc_type, _exc, _traceback) -> bool:
-        if exc_type is None:
-            self._connection.commit()
-        else:
-            self._connection.rollback()
-        self._connection.close()
+        try:
+            if exc_type is None:
+                _pg_call(self._connection.commit)
+            else:
+                # Preserve the original operation error if the session has
+                # already disconnected. Closing does not replay any write.
+                try:
+                    self._connection.rollback()
+                except Exception:
+                    pass
+        finally:
+            self._connection.close()
         return False
 
 
@@ -93,7 +124,7 @@ def get_db_connection(db_path: Optional[str] = None):
             import psycopg
         except ImportError as exc:  # pragma: no cover - deployment configuration guard
             raise RuntimeError("DATABASE_URL is configured but psycopg is not installed.") from exc
-        return _PostgresConnection(psycopg.connect(database_url, connect_timeout=10))
+        return _PostgresConnection(_pg_call(psycopg.connect, database_url, connect_timeout=10))
 
     path = db_path or os.getenv("TRUSTLENS_DB_PATH", str(DEFAULT_DB_PATH))
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -105,16 +136,33 @@ def get_db_connection(db_path: Optional[str] = None):
 
 
 def ensure_schema(db_path: Optional[str] = None) -> None:
-    """
-    Initializes the relational schema for Workspaces, Knowledge Graph,
-    Claim Graph, Evidence Graph, Semantic Rules, Chunk Embeddings, and
-    Data Analyst Profiles.
+    """Initialize per-file SQLite or the shared Postgres schema once per process.
 
-    Must be called explicitly at the application lifecycle point (not imported):
-    - ``app.main`` lifespan startup for the default database.
-    - ``UserKnowledgeContext`` construction for per-user databases.
+    Deployment configuration is immutable for the process. A failed shared
+    initialization is not cached, so later authorized access can retry.
     """
+    global _PG_SCHEMA_READY
+    if not using_postgres():
+        _initialize_schema(db_path)
+        return
+    with _PG_SCHEMA_LOCK:
+        if not _PG_SCHEMA_READY:
+            _initialize_schema(None)
+            _PG_SCHEMA_READY = True
+
+
+def _initialize_schema(db_path: Optional[str] = None) -> None:
+    """Create the existing additive schema in the selected backend."""
     conn = get_db_connection(db_path)
+    try:
+        _apply_schema(conn)
+    finally:
+        conn.close()
+    logger.info("TrustLens knowledge schema initialized (backend=%s)", "postgres" if using_postgres() else "sqlite")
+
+
+def _apply_schema(conn) -> None:
+    """Apply existing additive DDL within the selected connection."""
     cursor = conn.cursor()
 
     # 1. Workspaces
@@ -373,8 +421,6 @@ def ensure_schema(db_path: Optional[str] = None) -> None:
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_graph_edges_target ON graph_edges(workspace_id, target_node_id);")
 
     conn.commit()
-    conn.close()
-    logger.info("TrustLens Knowledge Schema initialized at %s", db_path or DEFAULT_DB_PATH)
 
 
 # Backward-compatible alias for callers that referenced the old name.
