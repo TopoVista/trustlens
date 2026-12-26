@@ -300,48 +300,31 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
 
       <main className="flex-1 pb-14">
         <div className="tl-shell">
-          {activeView === 'query' && (
-            <section className="tl-hero">
-              <div className="tl-hero-copy">
-                <div className="editorial-kicker flex items-center gap-2 tl-status"><ShieldCheck className="h-3.5 w-3.5" />Private evidence workspace</div>
-                <h1 className="tl-hero-title">Answers you can <em>trace</em> to the record.</h1>
-                <p className="tl-hero-description">Bring in your working documents, ask a precise question, and review the evidence that supports—or limits—the answer.</p>
-                <div className="mt-7 flex flex-wrap gap-3">
-                  <button disabled={!safeWorkspace} data-guide-id="add-source" onClick={() => setIsIngestOpen(true)} className="tl-primary inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold">Add source material <ArrowUpRight className="h-4 w-4" /></button>
-                  <button onClick={()=>setShowSample(v=>!v)} className="tl-secondary inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold" aria-expanded={showSample}>Try a synthetic sample <ArrowUpRight className="h-4 w-4"/></button>
-                  <button onClick={() => setIsArchitectureOpen(true)} className="tl-secondary inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold">How it works <Compass className="h-4 w-4 tl-status" /></button>
-                </div>
-              </div>
-              <div className="tl-assurance text-xs">
-                <div><p className="editorial-kicker tl-status">01 · private</p><p className="mt-2 font-semibold">One workspace, one evidence record.</p></div>
-                <div><p className="editorial-kicker tl-status">02 · linked</p><p className="mt-2 font-semibold">Claims stay beside their source passages.</p></div>
-                <div><p className="editorial-kicker tl-status">03 · candid</p><p className="mt-2 font-semibold">Uncertainty is part of the answer.</p></div>
-              </div>
-            </section>
-          )}
-
+          <div className="tl-desk-context">
+            <div className="tl-desk-context-main"><span className="tl-desk-path">Workspace / {safeWorkspace?.name || 'Evidence desk'}</span>
+              <h1>{activeView === 'query' ? 'Evidence review' : VIEWS.find(view => view.id === activeView)?.label}</h1>
+              <p>{activeView === 'query' ? 'Ask a question, compare source reports and inspect the original passages.' : safeWorkspace?.name || 'Your evidence workspace'}</p>
+            </div>
+            <div className="tl-desk-context-actions">
+              {activeView === 'query' && <button type="button" onClick={()=>setShowSample(v=>!v)} className="tl-secondary" aria-expanded={showSample}>Synthetic sample <ArrowUpRight aria-hidden="true" size={15}/></button>}
+              <button type="button" onClick={() => setIsArchitectureOpen(true)} className="tl-secondary">How it works <Compass aria-hidden="true" size={15}/></button>
+            </div>
+          </div>
           {activeView==='query' && showSample && <PublicSamplePanel/>}
-          {activeView==='query'&&!canUsePrivate && <div className="mt-5 rounded-xl border border-[var(--tl-line-300)] p-4 text-sm" role="status">Sign in to access or create a private workspace. The synthetic sample above needs no account.</div>}
+          {activeView==='query'&&!canUsePrivate && <div className="tl-desk-empty" role="status"><ShieldCheck aria-hidden="true"/><div><strong>Sign in to review your own sources</strong><p>The synthetic sample needs no account.</p></div><button type="button" className="tl-secondary" onClick={()=>setShowSample(v=>!v)} aria-expanded={showSample}>{showSample?'Hide sample':'Open sample'}</button></div>}
           {errorMessage && <div className="mt-5 flex items-start gap-3 rounded-[18px] border border-trust-red/25 bg-trust-red-bg px-4 py-3 text-xs text-[#7c302b]"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><div><span className="font-bold">Action needed.</span> {errorMessage}</div></div>}
 
           <section key={activeView} className="tl-page">
-            <div className="tl-workspace-bar">
-              <div>
-                <div className="editorial-kicker tl-status">{activeView === 'query' ? 'Evidence desk' : 'Workspace'}</div>
-                <h2 className="mt-2 text-2xl font-semibold tracking-[-.055em] text-[#28251f]">{activeView === 'query' ? safeWorkspace?.name || (canUsePrivate ? 'Choose or create a workspace' : 'Sign in for private workspaces') : VIEWS.find((view) => view.id === activeView)?.label}</h2>
-                <p className="mt-1 text-xs text-trust-muted">{activeView === 'query' ? 'Ask the record and inspect the result without leaving the evidence.' : safeWorkspace?.name || 'Your evidence workspace'}</p>
-              </div>
-              <div className="flex flex-wrap gap-2 text-[10px] font-mono">
-                <span className="tl-pill inline-flex items-center gap-1.5 px-3 py-1.5"><FileText className="h-3 w-3 tl-status" />{isCurrentOwner ? workspaceDocuments.length : 0} sources</span>
-                <span className="tl-pill inline-flex items-center gap-1.5 px-3 py-1.5"><HardDrive className="h-3 w-3 tl-status" />{isCurrentOwner&&storageStats?.durable ? 'durable' : isCurrentOwner?'workspace':'private'} storage</span>
-              </div>
+            <div className="tl-workspace-bar" aria-label="Workspace status">
+              <span>{safeWorkspace?.name || 'No active workspace'}</span>
+              <div className="tl-desk-status"><span><FileText aria-hidden="true" size={15}/>{isCurrentOwner ? workspaceDocuments.length + ' sources' : 'Sources unavailable'}</span><span><HardDrive aria-hidden="true" size={15}/>{isCurrentOwner && storageStats ? storageStats.durable ? 'Durable storage' : 'Temporary storage' : 'Storage not checked'}</span></div>
             </div>
             <nav aria-label="Workspace pages" className="tl-tab-row border-y border-[var(--tl-line-300)]">
-              {VIEWS.map(({ id, label, icon: Icon }) => <button key={id} data-guide-id={`nav-${id}`} onClick={() => navigateView(id)} className={`tl-tab ${activeView === id ? 'is-active' : ''}`}><Icon className="h-3.5 w-3.5" />{label}{id === 'documents' ? ` (${isCurrentOwner ? workspaceDocuments.length : 0})` : ''}</button>)}
+              {VIEWS.map(({ id, label, icon: Icon }) => <button key={id} data-guide-id={`nav-${id}`} onClick={() => navigateView(id)} aria-current={activeView === id ? 'page' : undefined} className={`tl-tab ${activeView === id ? 'is-active' : ''}`}><Icon className="h-3.5 w-3.5" />{label}{id === 'documents' ? ` (${isCurrentOwner ? workspaceDocuments.length : 0})` : ''}</button>)}
             </nav>
             <div className="mt-4 tl-panel overflow-hidden">
-              {!isCurrentOwner && <p className="p-5 text-sm text-[#6d665d]">Private evidence is available after the current account has loaded.</p>}
-              {isCurrentOwner && activeView === 'query' && <><QueryConsole onRunQuery={handleRunQuery} isLoading={isQuerying} progressMessage={pipelineStatus} activeWorkspace={activeWorkspace} /><SpecialistCanvas isExecuting={isQuerying} activePlanTrace={queryResult?.plan_trace || []} intent={queryResult?.intent} latencyMs={queryResult?.latency_ms} /><AnswerContractPanel data={queryResult} onFocusGraph={handleFocusGraphClaim} /></>}
+              {!isCurrentOwner && <p className="p-5 text-sm text-[#6d665d]" role="status">{canUsePrivate ? 'Loading the current account’s evidence.' : 'Private review requires sign-in.'}</p>}
+              {isCurrentOwner && activeView === 'query' && <><QueryConsole onRunQuery={handleRunQuery} isLoading={isQuerying} progressMessage={pipelineStatus} activeWorkspace={activeWorkspace} /><AnswerContractPanel data={queryResult} onFocusGraph={handleFocusGraphClaim} />{(isQuerying || queryResult) && <details className="tl-execution-record"><summary>Verification path and routing details</summary><SpecialistCanvas isExecuting={isQuerying} activePlanTrace={queryResult?.plan_trace || []} intent={queryResult?.intent} latencyMs={queryResult?.latency_ms} /></details>}</>}
               {isCurrentOwner && activeView === 'documents' && <DocumentLibrary documents={workspaceDocuments} activeWorkspace={activeWorkspace} />}
               {isCurrentOwner && activeView === 'health' && <HealthAuditDashboard healthData={healthData} discoveries={discoveries} activeWorkspace={activeWorkspace} />}
               {isCurrentOwner && activeView === 'graph' && <KnowledgeMap workspace={activeWorkspace} graph={graphData} graphLoading={graphLoading} graphError={graphError} timelineData={timelineData} entitiesData={entitiesData} focusNodeId={graphFocusNodeId} onFocusHandled={() => setGraphFocusNodeId(null)} onAskNode={handleAskGraphNode} />}
