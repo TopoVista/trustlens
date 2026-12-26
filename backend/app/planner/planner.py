@@ -26,14 +26,16 @@ class AnalysisPlanner:
         q = query.lower()
         if q.startswith("why") or "reason" in q or "cause" in q or "why did" in q:
             return "WHY_ANALYSIS"
-        elif "difference between" in q:
+        elif re.search(r"\bdifferences?\s+(?:between\b|(?:in|of)\b[^?.;]{0,160}\bbetween\b)|\bdiffer(?:s|ed)?\b[^?.;]{0,120}\bbetween\b", q):
             return "COMPARISON_QUERY"
-        elif "contradict" in q or "conflict" in q or "disagree" in q or "differ" in q:
+        elif "contradict" in q or "conflict" in q or "disagree" in q:
             return "CONTRADICTION_QUERY"
         elif "missing" in q or "gap" in q or "don't know" in q or "blind spot" in q or "unknown" in q:
             return "GAP_QUERY"
         elif "compare" in q or "versus" in q or " vs " in q:
             return "COMPARISON_QUERY"
+        elif "differ" in q:
+            return "CONTRADICTION_QUERY"
         elif "pattern" in q or "trend" in q or "anomaly" in q or "what should i know" in q:
             return "DISCOVERY_QUERY"
         else:
@@ -167,6 +169,7 @@ class AnalysisPlanner:
 
         synthesis_res = await synthesis_agent.analyze(workspace_id, {
             "query": query,
+            "intent": intent,
             "retrieved_chunks": retrieved_chunks,
             "verified_claims": verified_claims,
             "contradictions": contradictions,
@@ -189,7 +192,12 @@ class AnalysisPlanner:
         await report("Packaging the answer contract and linked evidence for review.")
 
         related_knowledge = dict(synthesis_res["related_knowledge"])
-        if comparisons:
+        if intent == "COMPARISON_QUERY" and synthesis_res.get("verification_mode") == "EXTRACTIVE_REPORT":
+            # The unvalidated specialist output is only planning context. The
+            # published comparison metadata must have the same exact excerpt
+            # references as the evidence contract and receipt.
+            related_knowledge["comparisons"] = [p for p in synthesis_res["contradictions"] if p.get("cause") == "REPORTED_NUMERIC_DIFFERENCE"]
+        elif comparisons:
             related_knowledge["comparisons"] = comparisons
         if patterns:
             related_knowledge["patterns"] = patterns

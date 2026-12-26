@@ -268,7 +268,87 @@ def exact_value_question(query):
         return False
     return True
 
-def evidence_answer(query:str,chunks:list[dict],*,comparisons=None)->dict:
+# Match only textually aligned numerical reports. Units, currencies, subjects,
+# qualifiers and adjoining words remain in the skeleton. This is not a claim
+# that a policy changed, a value prevailed, or different passages contradict.
+COMPARISON_NUMBER = re.compile(r"(?<![\w])\d+(?:[.,]\d+)*(?![\w])")
+COMPARISON_QUERY_WORDS = {"differ", "differs", "differed", "differences", "changed", "changes", "change", "report", "reports", "version", "versions", "policy", "policies"}
+
+def aligned_numeric_comparison(query, chunks):
+    by_doc=defaultdict(list)
+    for chunk in chunks:
+        doc_id=chunk.get("document_id")
+        if isinstance(doc_id,str) and doc_id.strip() and chunk.get("text","").strip():
+            by_doc[doc_id].append(chunk)
+    # Avoid silently picking one pair out of a larger retrieved document set.
+    if len(by_doc)!=2:return None
+    titles=[group[0].get("document_title","") for group in by_doc.values()]
+    title_terms=set().union(*(tokens(title) for title in titles))
+    explicitly_named=[title for title in titles if title and re.search(r"(?<![\w])"+re.escape(title)+r"(?![\w])",query,re.I)]
+    if len(explicitly_named)==1:return None
+    # Do not answer v1 versus v2 using retrieved v1 and v3 instead.
+    versions=re.compile(r"\b(?:v|version\s*)\d+(?:\.\d+)?\b",re.I)
+    requested_versions={re.sub(r"\s+","",v.casefold()).replace("version","v") for v in versions.findall(query)}
+    retrieved_versions={re.sub(r"\s+","",v.casefold()).replace("version","v") for v in versions.findall(" ".join(titles))}
+    if requested_versions and not requested_versions.issubset(retrieved_versions):return None
+    terms=tokens(query)-title_terms-COMPARISON_QUERY_WORDS
+    # Only broad comparisons or clearly matching topics qualify. Refuse an
+    # inferred explanation, approval, current value or temporal adjudication.
+    intent_check=re.sub(r"^how (?:does|did|do) (?=[^?.;]{0,160}\bdiffer(?:s|ed)?\b)", "", query, flags=re.I)
+    if UNSUPPORTED_VALUE_INTENT.search(intent_check) or CURRENT_QUERY.search(query) or FINAL_QUERY.search(query) or APPROVAL.search(query):
+        return None
+    def extract(group):
+        rows=defaultdict(dict)
+        for chunk in group:
+            text=chunk["text"]; cursor=0
+            for sent in split_into_claims(text):
+                start=text.find(sent,cursor)
+                if start<0:continue
+                end=start+len(sent);cursor=end
+                if INSTRUCTION.search(sent) or sent.endswith("?") or qualifier(sent) in {"CONTEXT_REQUIRED","PROPOSED","SUPERSEDED"}:continue
+                if terms and not terms.issubset(tokens(sent)):continue
+                numbers=tuple(COMPARISON_NUMBER.findall(sent))
+                if not numbers:continue
+                skeleton=" ".join(COMPARISON_NUMBER.sub("<number>",sent.casefold()).split())
+                # Retain one exact occurrence for each distinct stated value,
+                # but don't pair an ambiguous multi-value source.
+                ref={"document_id":chunk["document_id"],"chunk_id":chunk.get("chunk_id"),
+                     "source":chunk.get("document_title","Source"),"filename":chunk.get("filename",""),
+                     "authority_level":(chunk.get("authority_level") or "MEDIUM").upper(),
+                     "location":chunk.get("location_info",""),"passage":sent,
+                     "span_start":start,"span_end":end,"chunk_sha256":hashlib.sha256(text.encode()).hexdigest(),
+                     "score":float(chunk.get("score",0))}
+                rows[skeleton].setdefault(numbers,ref)
+        return rows
+    groups=list(by_doc.values())
+    left,right=map(extract,groups)
+    refs=[]; claims=[]; pairs=[]; lines=[]
+    for skeleton in sorted(left.keys() & right.keys()):
+        if len(left[skeleton])!=1 or len(right[skeleton])!=1:continue
+        a_numbers,a=next(iter(left[skeleton].items()))
+        b_numbers,b=next(iter(right[skeleton].items()))
+        if a_numbers==b_numbers:continue
+        ids=[]
+        for item in (a,b):
+            cid=len(refs)+1; ids.append(cid);refs.append({**item,"citation_id":cid})
+            claims.append({"statement":item["passage"],"status":"UNRESOLVED","scope":"SOURCE_REPORT","source_document":item["source"],"authority":item["authority_level"],"citation_ids":[cid],"cited_passage":item["passage"]})
+            lines.append(f"Source reports [{cid}]: {item['passage']}")
+        pairs.append({"claim_a":a["passage"],"doc_a":a["source"],"claim_b":b["passage"],"doc_b":b["source"],
+                      "cause":"REPORTED_NUMERIC_DIFFERENCE","field":"Aligned numerical reports",
+                      "explanation":"These textually aligned excerpts contain different numerical literals. Check units, scope, document status and dates before interpreting the difference.",
+                      "severity":"NOTICE","citation_ids":ids,"authority_a":a["authority_level"],"authority_b":b["authority_level"],"resolution":"REVIEW_REQUIRED"})
+        if len(pairs)>=4:break
+    if not pairs:return None
+    unknowns=["Only textually aligned numerical differences in retrieved passages are shown; no completeness, revision order, prevailing value or independent truth has been established."]
+    return {"answer":"\n".join(lines)+"\nUnresolved: "+unknowns[0],"confidence":0.0,"answer_coverage":0.0,
+            "response_status":"PARTIAL","verification_mode":"EXTRACTIVE_REPORT","claims":claims,
+            "evidence":refs,"contradictions":pairs,"unknowns":unknowns,
+            "assumptions":["Source authority is user-declared; reported statements are not independently verified."]}
+
+def evidence_answer(query:str,chunks:list[dict],*,comparisons=None,comparison_requested=False)->dict:
+    if comparison_requested:
+        aligned=aligned_numeric_comparison(query,chunks)
+        if aligned is not None:return aligned
     fields=requested_fields(query)
     if UNSUPPORTED_VALUE_INTENT.search(query) or UNSUPPORTED_FINANCE.search(query) or (fields and not exact_value_question(query)) or any(requested_fields(clause) and SUBYEAR_UNSUPPORTED.search(clause) for clause in re.split(r"[?;]",query)) or len(status_predicates(query))>1:
         return {"answer":"This review currently supports directly reported budget amounts, deadlines and status only. The requested attribution, explanation or financial measure requires separate evidence review.",

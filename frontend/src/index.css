@@ -116,6 +116,21 @@ button, a, input, textarea, select { transition: color 160ms ease, background-co
 .tl-graph-range input { accent-color: var(--tl-clay-500); }
 .tl-graph-stage { position: relative; min-height: 580px; overflow: hidden; border: 1px solid var(--tl-line-300); border-top: 0; background: radial-gradient(circle at 52% 42%, #fffefb 0%, var(--tl-paper-100) 45%, var(--tl-paper-200) 160%); }
 .tl-graph-canvas { position: absolute; inset: 0; min-height: 580px; }
+.tl-graph-table { position: relative; display: grid; align-content: start; gap: 1rem; padding: 1.15rem; color: var(--tl-ink-900); font-size: .875rem; }
+.tl-graph-table-group { min-width: 0; }
+.tl-graph-table-group h4 { font-weight: 700; margin-bottom: .4rem; }
+.tl-graph-table-notice { border: 1px solid var(--tl-line-300); border-radius: 10px; padding: .8rem; background: var(--tl-paper-100); }
+.tl-graph-table-notice p { margin: .3rem 0; color: var(--tl-ink-600); }
+.tl-graph-table-scroll { max-width: 100%; overflow: auto; border: 1px solid var(--tl-line-300); border-radius: 10px; background: var(--tl-paper-100); }
+.tl-graph-table table { width: 100%; border-collapse: collapse; text-align: left; }
+.tl-graph-table th, .tl-graph-table td { padding: .6rem .7rem; border-bottom: 1px solid var(--tl-line-300); vertical-align: top; overflow-wrap: anywhere; }
+.tl-graph-table th { font-size: .75rem; background: var(--tl-paper-200); }
+.tl-graph-table button { border: 1px solid var(--tl-line-300); border-radius: 6px; padding: .3rem .55rem; color: var(--tl-ink-900); text-align: left; overflow-wrap: anywhere; font-weight: 650; }
+.tl-graph-table button[aria-pressed="true"] { background: var(--tl-paper-200); border-color: var(--tl-ink-600); }
+.tl-graph-table button:disabled { opacity: .5; }
+.tl-graph-table button:focus-visible, .tl-graph-table-scroll:focus-visible { outline: 2px solid var(--tl-clay-700); outline-offset: 2px; }
+.tl-graph-table-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; margin-top: .45rem; font-size: .75rem; color: var(--tl-ink-600); }
+
 .tl-node-drawer, .tl-edge-drawer, .tl-path-panel { position: absolute; z-index: 5; top: 1rem; right: 1rem; width: min(350px, calc(100% - 2rem)); max-height: calc(100% - 2rem); overflow: auto; border: 1px solid var(--tl-line-300); border-radius: 16px; padding: 1.1rem; background: rgba(255,252,247,.96); box-shadow: 0 18px 42px rgba(59,47,32,.16); backdrop-filter: blur(12px); }
 .tl-edge-drawer { right: 1rem; left: auto; }
 .tl-path-panel { right: 1rem; bottom: 1rem; top: auto; }

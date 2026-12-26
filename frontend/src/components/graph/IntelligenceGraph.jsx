@@ -3,6 +3,8 @@ import { AlertTriangle, LoaderCircle, Maximize2, Network, Route, ShieldAlert } f
 import { getWorkspaceGraphNode, getWorkspaceGraphPath } from '../../api.js';
 import { curateGraph, filterGraph } from '../../graph/filters.js';
 import GraphCanvas from './GraphCanvas.jsx';
+import GraphDataTable from './GraphDataTable.js';
+import GraphErrorBoundary from './GraphErrorBoundary.js';
 import GraphToolbar from './GraphToolbar.jsx';
 import NodeDetailDrawer from './NodeDetailDrawer.jsx';
 import EdgeDetailDrawer from './EdgeDetailDrawer.jsx';
@@ -25,6 +27,7 @@ export default function IntelligenceGraph({ workspace, graph, loading, error, fo
   const [path, setPath] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const [showList, setShowList] = useState(false);
 
   useEffect(() => {
     if (!focusNodeId) return;
@@ -94,13 +97,17 @@ export default function IntelligenceGraph({ workspace, graph, loading, error, fo
         <div className="tl-graph-mode-actions">
           <button className={filters.relations.includes('CONTRADICTS') && filters.types.length <= 4 ? 'is-active' : ''} onClick={() => { setFilters({ ...filters, types: ['CLAIM', 'EVIDENCE', 'EVENT', 'DOCUMENT'], relations: ['CONTRADICTS', 'SUPPORTED_BY', 'PRECEDES'], minConfidence: 0.5 }); setShowAll(false); }}><ShieldAlert className="h-3.5 w-3.5" />Contradictions</button>
           <button className={showAll ? 'is-active' : ''} onClick={() => setShowAll((value) => !value)}>{showAll ? 'Curated view' : `Show all (${filtered.nodes.length})`}</button>
+          <button type="button" aria-pressed={showList} onClick={() => setShowList(value => !value)}>List view</button>
           <button onClick={() => { setFilters(DEFAULT_FILTERS); setFocusedNodeId(null); setShowAll(false); }}><Maximize2 className="h-3.5 w-3.5" />Reset view</button>
         </div>
       </div>
       <GraphToolbar graph={filtered} filters={filters} onChange={setFilters} onPickNode={selectNode} />
       <div className="tl-graph-overview-note">{displayed.curated ? <>Showing {displayed.nodes.length} high-signal nodes; {displayed.hiddenNodes} lower-signal nodes remain searchable.</> : <>Showing the complete filtered evidence record.</>}</div>
       <div className="tl-graph-stage">
-        <GraphCanvas nodes={displayed.nodes} edges={displayed.edges} selectedNodeId={selectedNodeId} focusedNodeId={focusedNodeId} onSelectNode={selectNode} onSelectEdge={selectEdge} onHoverNode={hoverNode} />
+        {showList ? <GraphDataTable nodes={displayed.nodes} edges={displayed.edges} selectedNodeId={selectedNodeId} selectedEdgeId={selectedEdgeId} onSelectNode={selectNode} onSelectEdge={selectEdge} /> :
+          <GraphErrorBoundary key={workspace?.id} fallback={retry => <GraphDataTable nodes={displayed.nodes} edges={displayed.edges} selectedNodeId={selectedNodeId} selectedEdgeId={selectedEdgeId} onSelectNode={selectNode} onSelectEdge={selectEdge} rendererUnavailable onRetry={retry} />}>
+            <GraphCanvas nodes={displayed.nodes} edges={displayed.edges} selectedNodeId={selectedNodeId} focusedNodeId={focusedNodeId} onSelectNode={selectNode} onSelectEdge={selectEdge} onHoverNode={hoverNode} />
+          </GraphErrorBoundary>}
         {pathStart && <div className="tl-path-select">Path start selected. Choose another node to explain the connection.<button onClick={() => setPathStart(null)}>Cancel</button></div>}
         {detailLoading && <div className="tl-graph-detail-loading"><LoaderCircle className="h-4 w-4 animate-spin" />Loading node intelligence…</div>}
         <NodeDetailDrawer node={selectedNode} detail={nodeDetail} onClose={() => { setSelectedNodeId(null); setNodeDetail(null); }} onFocus={() => focus()} onShowEvidence={showEvidence} onStartPath={findPath} onAsk={() => onAskNode?.(selectedNode)} />

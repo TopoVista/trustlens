@@ -19,7 +19,8 @@ class SynthesisAgent(BaseSpecialist):
 
     async def analyze(self, workspace_id: str, context: Dict[str, Any]) -> Dict[str, Any]:
         result = evidence_answer(context.get("query",""), context.get("retrieved_chunks",[]),
-                                 comparisons=context.get("comparisons",[]))
+                                 comparisons=context.get("comparisons",[]),
+                                 comparison_requested=context.get("intent")=="COMPARISON_QUERY")
         result["related_knowledge"] = {
             "entities":[e.get("name") for e in context.get("entities",[])[:6]],
             "events":[e.get("title") for e in context.get("events",[])[:4]],

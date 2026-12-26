@@ -27,7 +27,7 @@ function receiptMeta(receipt) {
   }
 }
 function conflictTitle(item) {
-  const names = { VALUE_DISCREPANCY: 'Different reported values', PROPOSED_VS_REPORTED: 'Proposal versus reported value', REVISION_CANDIDATE: 'Possible revision', CONTEXT_REQUIRED: 'Context requires review' };
+  const names = { REPORTED_NUMERIC_DIFFERENCE: 'Different numerical reports', VALUE_DISCREPANCY: 'Different reported values', PROPOSED_VS_REPORTED: 'Proposal versus reported value', REVISION_CANDIDATE: 'Possible revision', CONTEXT_REQUIRED: 'Context requires review' };
   return names[item.cause] || item.title || item.statement || 'Potential discrepancy';
 }
 function claimLabel(claim) {
@@ -128,7 +128,7 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
       </div>
 
       <nav className="tl-evidence-nav" aria-label="Evidence review views">
-        {[['answer',extractive?'Evidence summary':'Synthesis',FileText],['claims',`Claims ${claims.length}`,ShieldCheck],['evidence',`Evidence ${evidence.length}`,Layers],...(contradictions.length?[['contradictions',`Conflicts ${contradictions.length}`,GitCompare]]:[])].map(([id,label,Icon])=>
+        {[['answer',extractive?'Evidence summary':'Synthesis',FileText],['claims',`Claims ${claims.length}`,ShieldCheck],['evidence',`Evidence ${evidence.length}`,Layers],...(contradictions.length?[['contradictions',`${intent==='COMPARISON_QUERY'?'Differences':'Conflicts'} ${contradictions.length}`,GitCompare]]:[])].map(([id,label,Icon])=>
           <button type="button" aria-pressed={tab===id} key={id} onClick={()=>{setFocusedCitation(null);setTab(id);}}><Icon aria-hidden="true"/>{label}</button>)}
       </nav>
 
