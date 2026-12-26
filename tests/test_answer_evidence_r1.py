@@ -89,6 +89,11 @@ def test_R5_timeline_preserves_full_day_and_sort(fixture):
     h,b,q=seed(fixture)
     events=fixture.get(b+"/timeline",headers=h).json()
     assert [r["date_str"] for r in events]==["15 February 2027","22 February 2027"]
+    assert [(r["document_title"], r["description"]) for r in events] == [
+        ("Draft", "Atlas delivery deadline is 15 February 2027"),
+        ("Official memo", "Atlas delivery deadline is 22 February 2027"),
+    ]
+    assert all(r["document_id"] for r in events)
 
 def test_R6_proposed_budget_never_approved():
     r=evidence_answer("What is approved Atlas budget?",[{"document_id":"x","chunk_id":"y","document_title":"draft","text":"Atlas proposed budget is USD 12,000.","authority_level":"OFFICIAL"}])
