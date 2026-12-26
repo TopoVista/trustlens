@@ -35,6 +35,16 @@ function claimLabel(claim) {
   return String(claim.status || 'Unresolved').replaceAll('_', ' ');
 }
 
+function AdaptiveRetrievalTrace({audit}){
+  if(!audit||audit.mode!=='BOUNDED_FIELD_REVIEW_V1'||!Array.isArray(audit.steps))return null;
+  const pct=v=>Number.isFinite(v)?Math.round(v*100)+'%':'Not measured';
+  const labels={MISSING_OR_UNRESOLVED_FIELD:'Targeted search for missing evidence',COUNTER_REPORT_SEARCH:'Search for competing reports',COMPARISON_CONTRACT_UNCHANGED:'Comparison uses existing contract',NO_RECOGNIZED_FIELD:'No recognized structured field',UNSUPPORTED_QUESTION_SHAPE:'Question outside direct-field scope',SUBJECT_REQUIRED:'Subject required',FOLLOWUP_TIME_BUDGET:'Follow-up start budget reached',CANDIDATE_LIMIT:'Candidate limit reached',SEARCH_LIMIT:'Search limit reached',NO_NEW_DISTINCT_REPORTS:'No new distinct reports',FIELD_SEARCHES_COMPLETE:'Field searches complete'};
+  return <details className="tl-evidence-provenance" open><summary>Adaptive retrieval audit · {audit.searches} search{audit.searches===1?'':'es'}</summary>
+    <dl><dt>Recognized-field coverage</dt><dd>{pct(audit.initial_coverage)} → {pct(audit.final_coverage)}</dd><dt>Retained source candidates</dt><dd>{audit.initial_candidates} → {audit.final_candidates} (limit {audit.max_candidates})</dd><dt>Stop reason</dt><dd>{labels[audit.stop_reason]||'Bounded retrieval completed'}</dd><dt>Remote provider calls</dt><dd>{audit.provider_calls}</dd></dl>
+    {audit.steps.map((s,i)=><div className="tl-evidence-path-step" key={i}><strong>{i+1}. {labels[s.reason]||'Targeted evidence search'} · {s.field}</strong><p>{s.retrieved} ranked, {s.admitted} newly retained · {pct(s.coverage_before)} → {pct(s.coverage_after)} coverage</p></div>)}
+    <p className="tl-evidence-meta">Coverage describes recognized fields, not verified truth. A completed search may still abstain.</p>
+  </details>;
+}
 export default function AnswerContractPanel({ data, onFocusGraph }) {
   const [tab, setTab] = useState('answer');
   const citationScope=useId();
@@ -132,7 +142,7 @@ export default function AnswerContractPanel({ data, onFocusGraph }) {
           <button type="button" aria-pressed={tab===id} key={id} onClick={()=>{setFocusedCitation(null);setTab(id);}}><Icon aria-hidden="true"/>{label}</button>)}
       </nav>
 
-      {tab==='answer' && <div className="tl-evidence-view">
+      {tab==='answer' && <div className="tl-evidence-view"><AdaptiveRetrievalTrace audit={data.adaptive_retrieval}/>
         {contradictions.length>0 && <><div className="tl-evidence-section-head"><h4>Compare competing reports</h4><p>Exact passages from retrieved sources. Review before deciding.</p></div>{comparisons()}</>}
         {unknowns.length>0 && <aside className="tl-evidence-unknown"><HelpCircle aria-hidden="true"/><div><h4>What remains uncertain</h4><ul>{unknowns.map((item,index)=><li key={index}>{typeof item==='string'?item:item.summary || item.question}</li>)}</ul></div></aside>}
         {contradictions.length>0 ?

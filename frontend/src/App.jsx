@@ -8,6 +8,7 @@ import KnowledgeHeader from './components/KnowledgeHeader.jsx';
 import QueryConsole from './components/QueryConsole.jsx';
 import ImpactDesk from './impact/ImpactDesk.jsx';
 import InvoiceDesk from './invoices/InvoiceDesk.jsx';
+import ResearchDesk from './research/ResearchDesk.jsx';
 import SpecialistCanvas from './components/SpecialistCanvas.jsx';
 import AnswerContractPanel from './components/AnswerContractPanel.jsx';
 import HealthAuditDashboard from './components/HealthAuditDashboard.jsx';
@@ -27,9 +28,10 @@ import {
   queryKnowledgeStream, setAuthContext, uploadDocument
 } from './api.js';
 
-const COMPACT_VIEW_LABELS = { invoices:'Invoices', impact: 'Impact', query: 'Review', documents: 'Sources', health: 'Health', graph: 'Map', rules: 'Rules' };
+const COMPACT_VIEW_LABELS = { research:'Investigate', invoices:'Invoices', impact: 'Impact', query: 'Review', documents: 'Sources', health: 'Health', graph: 'Map', rules: 'Rules' };
 
 const VIEWS = [
+  { id: 'research', label: 'Investigations', icon: Compass },
   { id: 'invoices', label: 'Invoice exceptions', icon: FileText },
   { id: 'impact', label: 'Policy impact', icon: GitBranch },
   { id: 'query', label: 'Verify an answer', icon: Sparkles },
@@ -40,7 +42,8 @@ const VIEWS = [
 ];
 
 const VIEW_PATHS = {
-  invoices: '/',
+  research: '/',
+  invoices: '/invoices',
   impact: '/impact',
   query: '/ask',
   documents: '/documents',
@@ -50,10 +53,10 @@ const VIEW_PATHS = {
 };
 
 function viewFromLocation() {
-  if (typeof window === 'undefined') return 'invoices';
+  if (typeof window === 'undefined') return 'research';
   if(window.location.pathname==='/impact') return 'impact';
   const entry = Object.entries(VIEW_PATHS).find(([, path]) => path === window.location.pathname);
-  return entry?.[0] || 'invoices';
+  return entry?.[0] || 'research';
 }
 
 function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = null, isAuthReady = true }) {
@@ -298,7 +301,7 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
   };
 
   return (
-    <div className={`app-shell flex flex-col bg-trust-bg selection:bg-trust-accent/30 selection:text-white ${activeView==='invoices'?'invoice-shell':''}`}>
+    <div className={`app-shell flex flex-col bg-trust-bg selection:bg-trust-accent/30 selection:text-white ${activeView==='invoices'?'invoice-shell':activeView==='research'?'research-shell':''}`}>
       <KnowledgeHeader
         workspaces={isCurrentOwner ? workspaces : []}
         activeWorkspace={safeWorkspace}
@@ -320,9 +323,9 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
 
       <main className="flex-1 pb-14">
         <div className="tl-shell">
-          {['impact','invoices'].includes(activeView) ? <>
-            <nav aria-label="Workspace pages" className="tl-tab-row border-b border-[var(--tl-line-300)]">{VIEWS.map(({id,label,icon:Icon})=><button key={id} data-guide-id={`nav-${id}`} onClick={()=>navigateView(id)} aria-current={activeView===id?'page':undefined} aria-label={label} className={`tl-tab ${activeView===id?'is-active':''}`}><Icon aria-hidden="true" className="h-3.5 w-3.5"/><span className="tl-nav-long">{label}</span><span aria-hidden="true" className="tl-nav-compact">{COMPACT_VIEW_LABELS[id]}</span></button>)}</nav>
-            {activeView==='invoices'?<InvoiceDesk/>:<ImpactDesk />}
+          {['research','impact','invoices'].includes(activeView) ? <>
+            <nav aria-label="Workspace pages" className="tl-tab-row border-b border-[var(--tl-line-300)]">{VIEWS.filter(v=>v.id!=='invoices'||activeView==='invoices').filter(v=>activeView!=='research'||['research','query','documents','graph','impact'].includes(v.id)).map(({id,label,icon:Icon})=><button key={id} data-guide-id={`nav-${id}`} onClick={()=>navigateView(id)} aria-current={activeView===id?'page':undefined} aria-label={label} className={`tl-tab ${activeView===id?'is-active':''}`}><Icon aria-hidden="true" className="h-3.5 w-3.5"/><span className="tl-nav-long">{label}</span><span aria-hidden="true" className="tl-nav-compact">{COMPACT_VIEW_LABELS[id]}</span></button>)}</nav>
+            {activeView==='research'?<ResearchDesk onPrivateWorkspace={()=>navigateView('query')}/>:activeView==='invoices'?<InvoiceDesk/>:<ImpactDesk />}
           </> : <>
           <div className="tl-desk-context">
             <div className="tl-desk-context-main"><span className="tl-desk-path">Workspace / {safeWorkspace?.name || 'Evidence desk'}</span>
@@ -344,7 +347,7 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
               <div className="tl-desk-status"><span><FileText aria-hidden="true" size={15}/>{isCurrentOwner ? workspaceDocuments.length + ' sources' : 'Sources unavailable'}</span><span><HardDrive aria-hidden="true" size={15}/>{isCurrentOwner && storageStats ? storageStats.durable ? 'Durable storage' : 'Temporary storage' : 'Storage not checked'}</span></div>
             </div>
             <nav aria-label="Workspace pages" className="tl-tab-row border-y border-[var(--tl-line-300)]">
-              {VIEWS.map(({ id, label, icon: Icon }) => <button key={id} data-guide-id={`nav-${id}`} onClick={() => navigateView(id)} aria-current={activeView === id ? 'page' : undefined} aria-label={label} className={`tl-tab ${activeView === id ? 'is-active' : ''}`}><Icon aria-hidden="true" className="h-3.5 w-3.5" /><span className="tl-nav-long">{label}</span><span aria-hidden="true" className="tl-nav-compact">{COMPACT_VIEW_LABELS[id]}</span>{id === 'documents' ? ` (${isCurrentOwner ? workspaceDocuments.length : 0})` : ''}</button>)}
+              {VIEWS.filter(v=>v.id!=='invoices').map(({ id, label, icon: Icon }) => <button key={id} data-guide-id={`nav-${id}`} onClick={() => navigateView(id)} aria-current={activeView === id ? 'page' : undefined} aria-label={label} className={`tl-tab ${activeView === id ? 'is-active' : ''}`}><Icon aria-hidden="true" className="h-3.5 w-3.5" /><span className="tl-nav-long">{label}</span><span aria-hidden="true" className="tl-nav-compact">{COMPACT_VIEW_LABELS[id]}</span>{id === 'documents' ? ` (${isCurrentOwner ? workspaceDocuments.length : 0})` : ''}</button>)}
             </nav>
             <div className="mt-4 tl-panel overflow-hidden">
               {!isCurrentOwner && <p className="p-5 text-sm text-[#6d665d]" role="status">{canUsePrivate ? 'Loading the current account’s evidence.' : 'Private review requires sign-in.'}</p>}
@@ -362,7 +365,7 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
       <IngestionModal isOpen={isIngestOpen} onClose={() => setIsIngestOpen(false)} onIngest={handleIngestDocument} activeWorkspace={safeWorkspace} storageStats={isCurrentOwner ? storageStats : null} />
       <ArchitectureModal isOpen={isArchitectureOpen} onClose={() => setIsArchitectureOpen(false)} />
       <Footer />
-      {!['impact','invoices'].includes(activeView)&&<GuideChat context={{ view: activeView, documents: isCurrentOwner ? workspaceDocuments.length : 0, hasGraph: isCurrentOwner && graphData.nodes.length > 0 }} onAction={handleGuideAction} />}
+      {!['research','impact','invoices'].includes(activeView)&&<GuideChat context={{ view: activeView, documents: isCurrentOwner ? workspaceDocuments.length : 0, hasGraph: isCurrentOwner && graphData.nodes.length > 0 }} onAction={handleGuideAction} />}
     </div>
   );
 }

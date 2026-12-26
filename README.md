@@ -6,6 +6,25 @@ entities, and time anchors, then lets a user ask questions with the supporting
 record kept visible. The product is designed around one principle: a generated
 answer is not proof; the evidence behind it must remain reviewable.
 
+## Evidence Investigation Studio
+
+The primary experience is a local-first investigation dossier, not invoice reconciliation.
+Upload text documents or paste evidence, define up to six separate questions, and run three
+bounded passes. Pass 1 ranks passages using BM25 and character-trigram reciprocal-rank fusion.
+Pass 2 follows explicitly documented aliases (up to two graph hops) and expands field vocabulary.
+Pass 3 searches for alternative reports and records which new passages were obtained before stopping.
+The output groups candidate reports by question, compares narrowly recognized numeric fields,
+retains unresolved questions, and exposes exact document-relative character offsets and the real
+retrieval trace. Export the dossier as JSON; keep originals to independently verify offsets.
+This browser path is extractive, not an LLM or semantic entailment engine. No model calls,
+remote file uploads or durable storage are required for this path. The authenticated private
+workspace at /ask retains its separate provider-free retrieval API and source management.
+The old invoice utility is preserved at /invoices, not in primary navigation.
+
+Research influences (not replicas or measured paper benchmarks):
+[IRCoT](https://arxiv.org/abs/2212.10509), [Self-RAG](https://arxiv.org/abs/2310.11511),
+[GraphRAG](https://arxiv.org/abs/2404.16130), and [RAGChecker](https://arxiv.org/abs/2408.08067).
+
 ## Current product capabilities
 
 - Private, owner-scoped workspaces with Clerk-aware browser authentication.
