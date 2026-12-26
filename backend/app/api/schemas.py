@@ -126,6 +126,7 @@ class KnowledgeQueryResponse(BaseModel):
     answer_coverage: Optional[float] = None
     verification_mode: Optional[str] = None
     retrieval_mode: Optional[str] = None
+    adaptive_retrieval: Optional[Dict[str, Any]] = None
     review_receipt: Optional[Dict[str, Any]] = None
 
 

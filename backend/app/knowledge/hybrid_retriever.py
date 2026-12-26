@@ -96,52 +96,50 @@ class HybridKnowledgeRetriever:
         matrix = np.vstack([vectors[c["id"]] for c in chunks])
         return matrix.astype(np.float32)
 
-    def retrieve(
-        self,
-        workspace_id: str,
-        query: str,
-        k: int = 5,
-        apply_authority_weighting: bool = True
+    def prepare_snapshot(self, workspace_id: str):
+        """Read one bounded workspace candidate snapshot per request.
+
+        The repository bounds workspace-wide chunk retrieval to 500. We freeze
+        text, metadata and vectors for ranking multiple search variants. This is
+        not a cross-table transactional version or a proof of current state.
+        """
+        docs = {d["id"]: d for d in self.repo.get_documents(workspace_id)
+                if d.get("ingestion_status", "READY") == "READY"}
+        chunks = [c for c in self.repo.get_chunks(workspace_id)
+                  if c.get("document_id") in docs]
+        if not chunks:
+            return ([], np.empty((0, 0), dtype=np.float32), {})
+        expected_dim = self._get_model().encode([""], normalize_embeddings=True).shape[1]
+        matrix = self._ensure_chunk_embeddings(workspace_id, chunks, expected_dim)
+        return (chunks, matrix, docs)
+
+    def retrieve_snapshot(
+        self, snapshot, query: str, k: int = 5,
+        apply_authority_weighting: bool = True,
     ) -> List[Dict[str, Any]]:
-        """
-        Executes hybrid retrieval over workspace chunks, entities, and evidence.
-        Strictly scopes all lookups to workspace_id.
-        """
-        chunks = self.repo.get_chunks(workspace_id)
+        """Rank a previously prepared, request-local workspace snapshot."""
+        chunks, chunk_embs, docs_map = snapshot
         if not chunks:
             return []
-
-        # 1. Semantic vector retrieval (query embedded once, chunks persisted)
+        # Query embedding is local feature hashing; cached/permitted document
+        # vectors were computed once when preparing the request snapshot.
         model = self._get_model()
         query_emb = model.encode([query], normalize_embeddings=True)[0].astype(np.float32)
-        chunk_embs = self._ensure_chunk_embeddings(workspace_id, chunks, int(query_emb.shape[0]))
-
-        # Cosine similarity via inner product (normalized vectors)
         sim_scores = np.dot(chunk_embs, query_emb)
-
-        # 2. Authority Level Weighting & Keyword Matching
-        docs_map = {d["id"]: d for d in self.repo.get_documents(workspace_id)}
         query_terms = set(query.lower().split())
-
         scored_chunks = []
         for idx, chunk in enumerate(chunks):
             base_score = float(sim_scores[idx])
             doc = docs_map.get(chunk["document_id"], {})
             authority = doc.get("authority_level", "MEDIUM")
-
-            # Keyword overlap boost
             chunk_lower = chunk["text"].lower()
             overlap = sum(1 for term in query_terms if len(term) > 3 and term in chunk_lower)
-            keyword_boost = min(0.15, overlap * 0.03)
-
-            final_score = base_score + keyword_boost
-
+            final_score = base_score + min(0.15, overlap * 0.03)
             if apply_authority_weighting:
-                if authority in {"HIGH","OFFICIAL"}:
+                if authority in {"HIGH", "OFFICIAL"}:
                     final_score *= 1.15
                 elif authority == "LOW":
                     final_score *= 0.85
-
             scored_chunks.append({
                 "chunk_id": chunk["id"],
                 "document_id": chunk["document_id"],
@@ -153,10 +151,16 @@ class HybridKnowledgeRetriever:
                 "location_info": chunk.get("location_info", ""),
                 "score": round(final_score, 4)
             })
-
-        # Rank by final score descending
         scored_chunks.sort(key=lambda x: x["score"], reverse=True)
         return scored_chunks[:k]
+
+    def retrieve(
+        self, workspace_id: str, query: str, k: int = 5,
+        apply_authority_weighting: bool = True,
+    ) -> List[Dict[str, Any]]:
+        """Compatibility entrypoint: one owner-scoped local search."""
+        return self.retrieve_snapshot(self.prepare_snapshot(workspace_id), query, k,
+                                      apply_authority_weighting)
 
     def retrieve_entity_context(self, workspace_id: str, query: str) -> List[Dict[str, Any]]:
         """Finds entities mentioned in the query and returns their graph connections."""

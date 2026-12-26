@@ -14,7 +14,7 @@ def canonical(data):
 
 
 def build_receipt(query, chunks, result, *, scope):
-    # Bind every retrieved candidate, not just cherry-picked cited excerpts.
+    # Bind every admitted retrieval candidate, not just cited excerpts.
     candidates = [{
         "document_id": c.get("document_id"),
         "chunk_id": c.get("chunk_id"),
@@ -40,6 +40,8 @@ def build_receipt(query, chunks, result, *, scope):
     }
     if result.get("retrieval_mode"):
         payload["retrieval_mode"] = result["retrieval_mode"]
+    if result.get("adaptive_retrieval") is not None:
+        payload["adaptive_retrieval"] = result["adaptive_retrieval"]
     encoded = canonical(payload)
     return {"payload_json": encoded, "sha256": sha(encoded), "signature": None}
 

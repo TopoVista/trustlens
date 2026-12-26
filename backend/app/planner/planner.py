@@ -6,6 +6,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from app.planner.registry import AgentRegistry
 from app.knowledge.repository import KnowledgeRepository
 from app.knowledge.hybrid_retriever import HybridKnowledgeRetriever, LOCAL_RETRIEVAL_MODE
+from app.knowledge.adaptive_retrieval import retrieve_adaptively
 
 logger = logging.getLogger("trustlens.planner")
 
@@ -61,9 +62,13 @@ class AnalysisPlanner:
 
         # 1. Base Retrieval
         await report("Searching the workspace for relevant source passages.")
-        retrieved_chunks = self.retriever.retrieve(workspace_id, query, k=6)
-        plan_trace.append(f"Retrieved {len(retrieved_chunks)} relevant source passages via local feature-hash and keyword search (no remote model)")
-        await report(f"Retrieved {len(retrieved_chunks)} relevant source passage(s).")
+        retrieval_run = await retrieve_adaptively(self.retriever, workspace_id, query, intent, report)
+        retrieved_chunks = retrieval_run.chunks
+        retrieval_audit = retrieval_run.audit
+        plan_trace.append(f"Retrieved {retrieval_audit['initial_candidates']} initial source passages via local feature-hash and keyword search (no remote model)")
+        for step in retrieval_audit["steps"]:
+            plan_trace.append(f"{step['field']}: {step['reason']}; admitted {step['admitted']} distinct source passages")
+        plan_trace.append(f"Adaptive evidence retrieval stopped: {retrieval_audit['stop_reason']} ({retrieval_audit['searches']} searches; {len(retrieved_chunks)} candidates)")
 
         ent_context = " ".join([c["text"] for c in retrieved_chunks])
         semantic_rules = self.repo.get_semantic_rules(workspace_id)
@@ -204,8 +209,10 @@ class AnalysisPlanner:
 
         from app.knowledge.review_receipt import build_receipt
         synthesis_res["retrieval_mode"] = LOCAL_RETRIEVAL_MODE
+        synthesis_res["adaptive_retrieval"] = retrieval_audit
         return {
             "retrieval_mode": LOCAL_RETRIEVAL_MODE,
+            "adaptive_retrieval": retrieval_audit,
             "review_receipt": build_receipt(query,retrieved_chunks,synthesis_res,scope="PRIVATE_WORKSPACE") if synthesis_res.get("verification_mode")=="EXTRACTIVE_REPORT" else None,
             "query": query,
             "intent": intent,
