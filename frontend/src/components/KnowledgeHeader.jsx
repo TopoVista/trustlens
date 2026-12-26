@@ -36,13 +36,13 @@ export default function KnowledgeHeader({
   return (
     <header className="tl-header">
       <div className="tl-shell flex h-16 items-center justify-between gap-3">
-        <button onClick={() => onNavigate('impact')} className="flex shrink-0 items-center gap-2.5 text-left" aria-label="Go to TrustLens evidence desk">
+        <button onClick={() => onNavigate('invoices')} className="flex shrink-0 items-center gap-2.5 text-left" aria-label="Go to TrustLens evidence desk">
           <span className="tl-brand-mark"><ShieldCheck className="h-[18px] w-[18px]" /></span>
           <span><span className="block text-[15px] font-extrabold tracking-[-.055em] text-[#28251f]">TrustLens</span><span className="editorial-kicker mt-0.5 block text-[8px] text-[#6d665d]">Evidence intelligence</span></span>
         </button>
 
         <div className="flex min-w-0 items-center justify-end gap-1.5 sm:gap-2">
-          {activeView==='impact'?<span className="tl-pill px-3 py-1.5 text-xs font-semibold">Local review</span>:<>
+          {['impact','invoices'].includes(activeView)?<span className="tl-pill px-3 py-1.5 text-xs font-semibold">Local review</span>:<>
           <div className="tl-workspace-picker relative">
             <button disabled={!canUsePrivate} onClick={() => setShowWorkspaceMenu((open) => !open)} aria-expanded={showWorkspaceMenu} className="tl-pill flex max-w-[240px] items-center gap-2 px-3 py-1.5 text-xs">
               <span className={`h-1.5 w-1.5 rounded-full ${activeWorkspace ? "bg-trust-green" : "bg-[#b3a99d]"}`} />
