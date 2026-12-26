@@ -111,3 +111,21 @@ https://clerk.com/docs/guides/sessions/signing-keys .
 
 ### Provider-free private review
 Workspace ingest and query use local deterministic extraction and feature-hash/keyword retrieval. Private query endpoints (`/query-local` and `/query-local/stream`) do not call external embedding or model providers, regardless of provider keys. Legacy workspace query endpoints share the same local implementation. Responses and receipts declare `LOCAL_HASH_V1`; fixed public sample reports `FIXED_SYNTHETIC`. Cached vectors from other algorithms are recomputed, even at matching dimensions. Local lexical retrieval can miss paraphrases; no claim of semantic completeness. Legacy unrelated provider-backed model utilities are not exposed by this review path. On mixed frontend/backend versions the new UI refuses old query routes. Hosted SQLite storage is temporary without `DATABASE_URL`; retain original source documents and download evidence receipts (not a restore backup).
+
+### Recovering from temporary networkless verification
+
+A hosted instance with a configured temporary public-key pin now performs one
+background readiness check per startup against the configured issuer's HTTPS
+JWKS endpoint. It uses no session token or API key, does not change the
+authentication mode, and emits only a fixed diagnostic category to service
+logs. `LIVE_JWKS_PROBE_MATCH` means a fresh normal-path retrieval matched the
+configured public keys' identifiers and RSA public numbers. A different,
+invalid, timed-out or unavailable result is not grounds to disable verification
+or extend the pin.
+
+After a matching result in the actual hosting runtime, the operator may clear
+the four `JWT_PINNED_JWKS*` variables to restore the existing issuer-derived
+JWKS path. Do this only after preserving any needed workspace data, checking the
+current issuer/allowed-party configuration, and confirming that a signed-in
+session works normally after redeployment. Never accept expired pinned keys. A
+probe from a different computer does not demonstrate connectivity from Render.
