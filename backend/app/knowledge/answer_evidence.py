@@ -279,8 +279,16 @@ def evidence_answer(query:str,chunks:list[dict],*,comparisons=None)->dict:
     # Broad comparison requests may ask for reports without a topic. Expose their
     # exact report excerpts as candidate evidence, not a conclusive answer.
     if not rows and comparisons and not tokens(query):
-        for chunk in chunks[:2]:
+        # Rank order selects a representative passage per document; one
+        # excerpt each keeps the two sides visible within the three-row cap.
+        distinct = set()
+        for chunk in chunks:
+            document_id = chunk.get("document_id")
             text=chunk.get("text","")
+            if (not isinstance(document_id, str) or not document_id.strip()
+                or document_id in distinct or not text.strip()):
+                continue
+            distinct.add(document_id)
             for sent in split_into_claims(text)[:2]:
                 # Each sentence is an unverified source excerpt, never a proof
                 # that a purported comparison is itself correct.
@@ -294,6 +302,9 @@ def evidence_answer(query:str,chunks:list[dict],*,comparisons=None)->dict:
                     "passage":sent,"span_start":start,"span_end":start+len(sent),
                     "chunk_sha256":hashlib.sha256(text.encode()).hexdigest(),"score":float(chunk.get("score",0))
                 }})
+                break
+            if len(distinct) == 2:
+                break
     if fields and not tokens(query)-{t for t in tokens(query) if any(p.search(t) for p in FIELD_PATTERNS.values())}:
         # Ambiguous field-only requests are evidence retrieval, not decisions.
         # Multiple subjects can share the same field, regardless of authority.
