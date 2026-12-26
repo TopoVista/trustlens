@@ -48,6 +48,8 @@ def run(q, sources):
     "How does the reimbursement limit differ between QA policy v1 and QA policy v2?",
     "Compare the reimbursement limit in QA policy v1 and QA policy v2",
     "What is the difference between QA policy v1 and QA policy v2?",
+    "What changed between QA policy v1 and QA policy v2?",
+    "What has changed between QA policy v1 and QA policy v2?",
 ])
 def test_comparison_returns_aligned_reports_with_receipt(q):
     sources = chunks()
@@ -110,3 +112,45 @@ def test_requested_wrong_version_is_not_silently_substituted():
     result=run("What is the difference in reimbursement limit between QA policy v1 and QA policy v2?",sources)
     assert not result["related_knowledge"]["comparisons"]
     assert not any(p.get("cause")=="REPORTED_NUMERIC_DIFFERENCE" for p in result["contradictions"])
+
+
+@pytest.mark.parametrize("titles", [
+    ("Policy v1 and v2", "Policy v3"),
+    ("Policy v1", "Policy v1"),
+    ("Policy v1/v3", "Policy v2"),
+])
+def test_requested_versions_require_one_distinct_marker_per_document(titles):
+    sources = chunks()
+    for source, title in zip(sources, titles):
+        source["document_title"] = title
+    result = run("Compare reimbursement limit in Policy v1 and Policy v2", sources)
+    assert not result["related_knowledge"]["comparisons"]
+    assert not any(p.get("cause") == "REPORTED_NUMERIC_DIFFERENCE" for p in result["contradictions"])
+    assert receipt_matches(result["review_receipt"])
+
+
+@pytest.mark.parametrize("query", [
+    "Compare travel limit between Policy v1 and Policy v2",
+    "Compare travel limit between Travel Policy v1 and Travel Policy v2",
+])
+@pytest.mark.parametrize("topic,expected", [("meal",False),("travel",True)])
+def test_query_topic_must_be_in_both_cited_passages(query, topic, expected):
+    sources = chunks()
+    for i, source in enumerate(sources):
+        source["document_title"] = f"Travel Policy v{i+1}"
+        source["text"] = f"The {topic} limit is ${100+50*i} per trip."
+    result = run(query, sources)
+    pairs = result["related_knowledge"]["comparisons"]
+    assert bool(pairs) == expected
+    assert receipt_matches(result["review_receipt"])
+    for ref in result["evidence"]:
+        source = next(c for c in sources if c["chunk_id"] == ref["chunk_id"])
+        assert source["text"][ref["span_start"]:ref["span_end"]] == ref["passage"]
+        assert hashlib.sha256(source["text"].encode()).hexdigest() == ref["chunk_sha256"]
+
+
+def test_inconsistent_titles_for_same_document_are_not_a_comparison():
+    sources = chunks()
+    sources.append({**sources[0], "chunk_id":"a2", "document_title":"QA policy v3"})
+    result = run("What changed between QA policy v1 and QA policy v2?", sources)
+    assert not result["related_knowledge"]["comparisons"]
