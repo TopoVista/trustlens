@@ -25,6 +25,8 @@ import {
   queryKnowledgeStream, setAuthContext, uploadDocument
 } from './api.js';
 
+const COMPACT_VIEW_LABELS = { query: 'Review', documents: 'Sources', health: 'Health', graph: 'Map', rules: 'Rules' };
+
 const VIEWS = [
   { id: 'query', label: 'Verify an answer', icon: Sparkles },
   { id: 'documents', label: 'Documents', icon: FileText },
@@ -242,7 +244,7 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
       );
       if(!current())return;
       setQueryResult(result);
-      navigateView('query');
+      if (window.location.pathname !== VIEW_PATHS.query) navigateView('query');
     } catch (err) {
       console.error('Knowledge query failed:', err);
       if(current())setErrorMessage(err.message || 'Evidence review failed.');
@@ -250,6 +252,17 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
       if(current()){setIsQuerying(false);setPipelineStatus(null);}
     }
   };
+
+  useEffect(() => {
+    if (!queryResult || window.location.pathname !== VIEW_PATHS.query) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      const resultHeading = document.querySelector('#private-evidence-result h3');
+      if (!resultHeading) return;
+      resultHeading.focus({ preventScroll: true });
+      resultHeading.scrollIntoView({ block: 'start', behavior: 'auto' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [queryResult]);
 
   const handleAskGraphNode = (node) => {
     if (!node?.label) return;
@@ -320,11 +333,11 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
               <div className="tl-desk-status"><span><FileText aria-hidden="true" size={15}/>{isCurrentOwner ? workspaceDocuments.length + ' sources' : 'Sources unavailable'}</span><span><HardDrive aria-hidden="true" size={15}/>{isCurrentOwner && storageStats ? storageStats.durable ? 'Durable storage' : 'Temporary storage' : 'Storage not checked'}</span></div>
             </div>
             <nav aria-label="Workspace pages" className="tl-tab-row border-y border-[var(--tl-line-300)]">
-              {VIEWS.map(({ id, label, icon: Icon }) => <button key={id} data-guide-id={`nav-${id}`} onClick={() => navigateView(id)} aria-current={activeView === id ? 'page' : undefined} className={`tl-tab ${activeView === id ? 'is-active' : ''}`}><Icon className="h-3.5 w-3.5" />{label}{id === 'documents' ? ` (${isCurrentOwner ? workspaceDocuments.length : 0})` : ''}</button>)}
+              {VIEWS.map(({ id, label, icon: Icon }) => <button key={id} data-guide-id={`nav-${id}`} onClick={() => navigateView(id)} aria-current={activeView === id ? 'page' : undefined} aria-label={label} className={`tl-tab ${activeView === id ? 'is-active' : ''}`}><Icon aria-hidden="true" className="h-3.5 w-3.5" /><span className="tl-nav-long">{label}</span><span aria-hidden="true" className="tl-nav-compact">{COMPACT_VIEW_LABELS[id]}</span>{id === 'documents' ? ` (${isCurrentOwner ? workspaceDocuments.length : 0})` : ''}</button>)}
             </nav>
             <div className="mt-4 tl-panel overflow-hidden">
               {!isCurrentOwner && <p className="p-5 text-sm text-[#6d665d]" role="status">{canUsePrivate ? 'Loading the current account’s evidence.' : 'Private review requires sign-in.'}</p>}
-              {isCurrentOwner && activeView === 'query' && <><QueryConsole onRunQuery={handleRunQuery} isLoading={isQuerying} progressMessage={pipelineStatus} activeWorkspace={activeWorkspace} /><AnswerContractPanel data={queryResult} onFocusGraph={handleFocusGraphClaim} />{(isQuerying || queryResult) && <details className="tl-execution-record"><summary>Verification path and routing details</summary><SpecialistCanvas isExecuting={isQuerying} activePlanTrace={queryResult?.plan_trace || []} intent={queryResult?.intent} latencyMs={queryResult?.latency_ms} /></details>}</>}
+              {isCurrentOwner && activeView === 'query' && <><QueryConsole onRunQuery={handleRunQuery} isLoading={isQuerying} progressMessage={pipelineStatus} activeWorkspace={activeWorkspace} />{queryResult && <div id="private-evidence-result"><AnswerContractPanel data={queryResult} onFocusGraph={handleFocusGraphClaim} /></div>}{(isQuerying || queryResult) && <details className="tl-execution-record"><summary>Verification path and routing details</summary><SpecialistCanvas isExecuting={isQuerying} activePlanTrace={queryResult?.plan_trace || []} intent={queryResult?.intent} latencyMs={queryResult?.latency_ms} /></details>}</>}
               {isCurrentOwner && activeView === 'documents' && <DocumentLibrary documents={workspaceDocuments} activeWorkspace={activeWorkspace} />}
               {isCurrentOwner && activeView === 'health' && <HealthAuditDashboard healthData={healthData} discoveries={discoveries} activeWorkspace={activeWorkspace} />}
               {isCurrentOwner && activeView === 'graph' && <KnowledgeMap workspace={activeWorkspace} graph={graphData} graphLoading={graphLoading} graphError={graphError} timelineData={timelineData} entitiesData={entitiesData} focusNodeId={graphFocusNodeId} onFocusHandled={() => setGraphFocusNodeId(null)} onAskNode={handleAskGraphNode} />}
