@@ -26,7 +26,7 @@ class AnalysisPlanner:
         q = query.lower()
         if q.startswith("why") or "reason" in q or "cause" in q or "why did" in q:
             return "WHY_ANALYSIS"
-        elif re.search(r"\bdifferences?\s+(?:between\b|(?:in|of)\b[^?.;]{0,160}\bbetween\b)|\bdiffer(?:s|ed)?\b[^?.;]{0,120}\bbetween\b", q):
+        elif re.search(r"\bwhat\s+(?:has\s+)?changed\s+between\b|\bdifferences?\s+(?:between\b|(?:in|of)\b[^?.;]{0,160}\bbetween\b)|\bdiffer(?:s|ed)?\b[^?.;]{0,120}\bbetween\b", q):
             return "COMPARISON_QUERY"
         elif "contradict" in q or "conflict" in q or "disagree" in q:
             return "CONTRADICTION_QUERY"
