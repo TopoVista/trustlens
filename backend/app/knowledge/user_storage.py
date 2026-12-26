@@ -53,6 +53,9 @@ def get_user_storage_stats(user_id: str) -> Dict[str, Any]:
         # A shared Postgres database is durable, but isolation remains at the
         # workspace owner boundary. Never expose its connection string or
         # aggregate another user's data in this response.
+        # Shared schema initialization is process-local, guarded, and retries
+        # after a startup outage. This route can be the first authenticated call.
+        init_knowledge_schema()
         repo = KnowledgeRepository()
         workspaces = repo.list_workspaces(owner_user_id=safe_user_id)
         document_count = claim_count = 0
@@ -62,9 +65,12 @@ def get_user_storage_stats(user_id: str) -> Dict[str, Any]:
             claim_count += health["claims"]
         return {
             "user_id": safe_user_id,
-            "storage_path": "Render Postgres (durable)",
+            "storage_path": "Managed Postgres (durable)",
             "storage_backend": "postgres",
             "durable": True,
+            # Keep legacy numeric fields for clients, but zero is not measured
+            # utilization for shared Postgres and must not be displayed as such.
+            "byte_metrics_available": False,
             "total_bytes": 0,
             "total_kb": 0,
             "total_mb": 0,
@@ -110,6 +116,7 @@ def get_user_storage_stats(user_id: str) -> Dict[str, Any]:
         "storage_path": str(user_dir),
         "storage_backend": "sqlite",
         "durable": False,
+        "byte_metrics_available": True,
         "total_bytes": total_bytes,
         "total_kb": round(total_bytes / 1024, 2),
         "total_mb": round(total_bytes / (1024 * 1024), 3),
@@ -126,13 +133,15 @@ class UserKnowledgeContext:
 
     def __init__(self, user_id: str):
         self.user_id = sanitize_user_id(user_id)
-        self.storage_dir = get_user_storage_dir(self.user_id)
-        self.db_path = get_user_db_path(self.user_id)
+        # Postgres persists all canonical records; do not construct a local
+        # per-user file partition in managed mode. SQLite development still
+        # initializes its dedicated file for each user.
+        self.storage_dir = None if using_postgres() else get_user_storage_dir(self.user_id)
+        self.db_path = None if using_postgres() else get_user_db_path(self.user_id)
 
-        # Initialize user's private SQLite schema on disk (cheap, explicit)
         init_knowledge_schema(self.db_path)
 
-        # Repository is lightweight (SQLite handle, no models) — keep eager.
+        # Repository is lightweight (no model allocation) — keep eager.
         self.repo = KnowledgeRepository(db_path=self.db_path)
         self.repo.ensure_default_workspace(owner_user_id=self.user_id)
 
@@ -143,9 +152,8 @@ class UserKnowledgeContext:
         self._planner: Optional[AnalysisPlanner] = None
 
         logger.info(
-            "Initialized user knowledge context for '%s' at: %s",
-            self.user_id,
-            self.db_path
+            "Initialized user knowledge context (backend=%s)",
+            "postgres" if using_postgres() else "sqlite"
         )
 
     @property

@@ -351,7 +351,7 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
         </div>
       </main>
 
-      <IngestionModal isOpen={isIngestOpen} onClose={() => setIsIngestOpen(false)} onIngest={handleIngestDocument} activeWorkspace={safeWorkspace} />
+      <IngestionModal isOpen={isIngestOpen} onClose={() => setIsIngestOpen(false)} onIngest={handleIngestDocument} activeWorkspace={safeWorkspace} storageStats={isCurrentOwner ? storageStats : null} />
       <ArchitectureModal isOpen={isArchitectureOpen} onClose={() => setIsArchitectureOpen(false)} />
       <Footer />
       <GuideChat context={{ view: activeView, documents: isCurrentOwner ? workspaceDocuments.length : 0, hasGraph: isCurrentOwner && graphData.nodes.length > 0 }} onAction={handleGuideAction} />
