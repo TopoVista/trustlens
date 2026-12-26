@@ -18,7 +18,7 @@ export function parseCSV(raw,kind){
 }
 const ref=r=>key(r.vendor,r.po,r.po_line),invId=r=>key(r.vendor,r.invoice,r.invoice_line),recvId=r=>key(r.vendor,r.receipt,r.receipt_line);
 function group(rows,f){const m=new Map();for(const r of rows){const k=f(r);if(!m.has(k))m.set(k,[]);m.get(k).push(r)}return m}
-const ptr=(k,rows)=>rows.map(r=>k+' data row '+r.row),sum=rs=>rs.reduce((a,r)=>a+r.q,0n);
+const pointerLimit=10;const ptr=(k,rows)=>rows.slice(0,pointerLimit).map(r=>k+' data row '+r.row),sum=rs=>rs.reduce((a,r)=>a+r.q,0n);
 function parseRows(raw,kind){return parseCSV(raw,kind).map(r=>{const l=kind+' row '+r.row,q=qty(r.quantity,l+' quantity'),p=kind==='receipts'?null:money(r.unit_price,l+' price'),a=kind==='invoices'?money(r.amount,l+' amount'):null;if(!/^[A-Z]{3}$/.test(r.currency))fail(l+' currency must be three uppercase letters.');if(kind==='invoices'&&(!/^\d{4}-\d{2}-\d{2}$/.test(r.invoice_date)||!Number.isFinite(Date.parse(r.invoice_date))||new Date(r.invoice_date).toISOString().slice(0,10)!==r.invoice_date))fail(l+' date must be YYYY-MM-DD.');return {...r,q,p,a}})}
 const REASON={missing:['PO missing','Procurement'],duplicatePO:['Duplicate PO line','Data steward'],duplicateReceipt:['Duplicate receipt line','Receiving'],duplicateInvoice:['Duplicate invoice line','Accounts payable'],zero:['Zero quantity in group','Accounts payable'],unit:['Unit, currency or SKU mismatch','Data steward'],amount:['Invoice amount differs from rounded quantity × price','Accounts payable'],price:['Unit-price variance exceeds tolerance','Procurement'],receipt:['Cumulative invoiced quantity exceeds supplied receipts or no receipt','Receiving'],order:['Cumulative invoiced quantity exceeds ordered quantity','Procurement'],excessReceipt:['Cumulative receipt quantity exceeds ordered quantity','Receiving']};
 export function evaluateBatch(input){
@@ -37,15 +37,17 @@ export function evaluateBatch(input){
   const valid=!g.length,received=valid?sum(rcts):null,invoiced=valid?sum(lines):null;
   if(valid&&received>po.q+qt)g.push('excessReceipt');
   const byDate=group(lines,r=>r.invoice_date),runningByDate=new Map();let running=0n;for(const date of [...byDate.keys()].sort()){running+=sum(byDate.get(date));runningByDate.set(date,running)}
-  for(const r of lines){const codes=[...g],cum=valid?runningByDate.get(r.invoice_date):null;
+  const poPointers=ptr('PO',ps),receiptPointers=ptr('Receipt',rcts),invoicePrefix=lines.slice(0,pointerLimit+1);
+  const pointerTotal=ps.length+rcts.length+lines.length;
+  for(const r of lines){const pointers=[...ptr('Invoice',[r]),...poPointers,...receiptPointers,...ptr('Invoice',invoicePrefix.filter(l=>l!==r))];const codes=[...g],cum=valid?runningByDate.get(r.invoice_date):null;
    if(valid&&cum>po.q+qt)codes.push('order');if(valid&&(!rcts.length||cum>received+qt))codes.push('receipt');
    if((r.q*r.p+500n)/1000n!==r.a)codes.push('amount');if(po&&r.currency===po.currency&&!priceMatch(r.p,po.p))codes.push('price');
    const reasons=[...new Set(codes)].map(code=>({code,label:REASON[code][0],owner:REASON[code][1]}));
    const naiveMatch=!!po&&r.currency===po.currency&&r.unit===po.unit&&r.sku===po.sku&&r.q>0n&&r.q<=po.q+qt&&priceMatch(r.p,po.p);
-   results.push({id:invId(r)+'#'+r.row,row:r.row,vendor:r.vendor,invoice:r.invoice,line:r.invoice_line,date:r.invoice_date,po:r.po,poLine:r.po_line,sku:r.sku,currency:r.currency,unit:r.unit,qty:r.q.toString(),unitPrice:r.p.toString(),amount:r.a.toString(),expectedUnitPrice:po?.p.toString()??null,ordered:po?.q.toString()??null,received:received?.toString()??null,invoiced:invoiced?.toString()??null,cumulative:cum?.toString()??null,gap:received===null?null:(cum-received).toString(),state:reasons.length?'held':'matched',reasons,naiveMatch,pointers:[...ptr('Invoice',[r]),...ptr('PO',ps),...ptr('Receipt',rcts),...ptr('Invoice',lines.filter(l=>l!==r))]});
+   results.push({id:invId(r)+'#'+r.row,row:r.row,vendor:r.vendor,invoice:r.invoice,line:r.invoice_line,date:r.invoice_date,po:r.po,poLine:r.po_line,sku:r.sku,currency:r.currency,unit:r.unit,qty:r.q.toString(),unitPrice:r.p.toString(),amount:r.a.toString(),expectedUnitPrice:po?.p.toString()??null,ordered:po?.q.toString()??null,received:received?.toString()??null,invoiced:invoiced?.toString()??null,cumulative:cum?.toString()??null,gap:received===null?null:(cum-received).toString(),state:reasons.length?'held':'matched',reasons,naiveMatch,pointers,pointerTotal,pointersOmitted:pointerTotal-pointers.length});
   }
  }
- const invoicesById=group(results,r=>key(r.vendor,r.invoice));for(const r of results)r.invoiceState=invoicesById.get(key(r.vendor,r.invoice)).some(x=>x.state==='held')?'held':'matched';
+ const heldInvoiceIds=new Set(results.filter(r=>r.state==='held').map(r=>key(r.vendor,r.invoice)));for(const r of results)r.invoiceState=heldInvoiceIds.has(key(r.vendor,r.invoice))?'held':'matched';
  return results.sort((a,b)=>a.row-b.row)
 }
 export function validateDecision(row,d){if(row?.state!=='held')fail('Only held lines require a follow-up record.');if(!d||!['request corrected invoice','request receipt confirmation','request PO correction','defer for review'].includes(d.action)||typeof d.owner!=='string'||!d.owner.trim()||d.owner.length>100||typeof d.note!=='string'||!d.note.trim()||d.note.length>1000)fail('Choose a follow-up, owner and reason.');return {action:d.action,owner:d.owner.trim(),note:d.note.trim()}}
