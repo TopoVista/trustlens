@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test src/utils/confidence.test.mjs src/guide/uiManifest.test.mjs src/graph/filters.test.mjs src/graph/graphFallback.test.mjs src/utils/localReviewApi.test.mjs src/utils/storageNotice.test.mjs src/graph/timelineEvent.test.mjs src/components/editorialDesk.test.mjs src/impact/engine.test.mjs"
+    "test": "node --test src/utils/confidence.test.mjs src/guide/uiManifest.test.mjs src/graph/filters.test.mjs src/graph/graphFallback.test.mjs src/utils/localReviewApi.test.mjs src/utils/storageNotice.test.mjs src/graph/timelineEvent.test.mjs src/components/editorialDesk.test.mjs src/impact/engine.test.mjs src/invoices/engine.test.mjs"
   },
   "dependencies": {
     "@clerk/clerk-react": "^5.61.9",
