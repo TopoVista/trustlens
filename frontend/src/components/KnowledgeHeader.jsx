@@ -38,7 +38,7 @@ export default function KnowledgeHeader({
       <div className="tl-shell flex h-16 items-center justify-between gap-3">
         <button onClick={() => onNavigate('invoices')} className="flex shrink-0 items-center gap-2.5 text-left" aria-label="Go to TrustLens evidence desk">
           <span className="tl-brand-mark"><ShieldCheck className="h-[18px] w-[18px]" /></span>
-          <span><span className="block text-[15px] font-extrabold tracking-[-.055em] text-[#28251f]">TrustLens</span><span className="editorial-kicker mt-0.5 block text-[8px] text-[#6d665d]">Evidence intelligence</span></span>
+          <span><span className="block text-[15px] font-extrabold tracking-[-.055em] text-[#28251f]">TrustLens</span><span className="editorial-kicker mt-0.5 block text-[8px] text-[#6d665d]">{activeView==='invoices'?'Invoice review':'Evidence intelligence'}</span></span>
         </button>
 
         <div className="flex min-w-0 items-center justify-end gap-1.5 sm:gap-2">

@@ -298,7 +298,7 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
   };
 
   return (
-    <div className="app-shell flex flex-col bg-trust-bg selection:bg-trust-accent/30 selection:text-white">
+    <div className={`app-shell flex flex-col bg-trust-bg selection:bg-trust-accent/30 selection:text-white ${activeView==='invoices'?'invoice-shell':''}`}>
       <KnowledgeHeader
         workspaces={isCurrentOwner ? workspaces : []}
         activeWorkspace={safeWorkspace}
