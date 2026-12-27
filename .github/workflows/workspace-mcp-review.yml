@@ -1,0 +1,24 @@
+name: Workspace MCP synthetic protocol review
+on:
+  pull_request:
+    paths:
+      - 'backend/app/knowledge/workspace_mcp_review.py'
+      - 'tests/test_workspace_mcp_review.py'
+      - '.github/workflows/workspace-mcp-review.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-protocol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run isolated standard-library fixtures
+        env:
+          PYTHONPATH: backend
+        run: python -m unittest discover -s tests -p test_workspace_mcp_review.py
