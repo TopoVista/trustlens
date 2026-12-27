@@ -6,3 +6,26 @@
 @media(max-width:760px){.per-layout.per-has-requests .per-create{grid-row:auto}}
 
 .per-google-calendar{margin-top:16px;padding:12px 0;border-top:1px solid #dedfd7}.per-google-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:#344c41}.per-google-heading span{margin-left:auto;color:#59665d;font-size:11px}.per-google-calendar button{margin:6px 8px 0 0}.per-google-calendar button:focus-visible{outline:2px solid #285f50;outline-offset:3px}
+
+/* Operation feedback: real asynchronous state, never decorative progress. */
+.private-evidence-requests .per-action { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:40px; padding:9px 12px; line-height:1.25; box-shadow:none; border-radius:5px; border-color:#bfcac1; }
+.private-evidence-requests .per-action.tl-primary { border-color:#285f50; }
+.private-evidence-requests .per-action-glyph { display:grid; place-items:center; width:15px; flex:0 0 15px; }
+.private-evidence-requests .per-action-copy { display:grid; min-width:0; }
+.private-evidence-requests .per-action-copy > span { grid-area:1/1; }
+.private-evidence-requests .per-action-hidden { visibility:hidden; }
+.private-evidence-requests .per-action[aria-busy=true] { opacity:1; cursor:progress; }
+.private-evidence-requests .per-action[aria-busy=true].tl-secondary { background:#e7eee6; }
+.private-evidence-requests .per-action[aria-busy=true].tl-primary { background:#285f50; color:#fff; }
+.per-operation-status { min-height:26px; display:flex; align-items:center; gap:8px; color:#2d6253; font-size:13px; line-height:1.35; margin:4px 0 8px; }
+.per-operation-status svg { flex:0 0 auto; }
+.per-busy-glyph { animation:per-progress-turn 850ms linear infinite; }
+@keyframes per-progress-turn { to { transform:rotate(360deg); } }
+.private-evidence-requests .per-action,.private-evidence-requests .per-row,.private-evidence-requests .per-agenda-controls button { transition:background-color 140ms ease-out,border-color 140ms ease-out,box-shadow 110ms ease-out,opacity 110ms ease-out; }
+.private-evidence-requests .per-action:hover { transform:none; }
+.private-evidence-requests .per-action.tl-primary:hover:not(:disabled) { background:#204f42; border-color:#204f42; }
+.private-evidence-requests .per-action.tl-secondary:hover:not(:disabled),.private-evidence-requests .per-row:hover:not(:disabled):not(.per-selected) { background:#eef2ea; }
+.private-evidence-requests .per-action:active:not(:disabled),.private-evidence-requests .per-row:active:not(:disabled),.private-evidence-requests .per-agenda-controls button:active:not(:disabled) { box-shadow:inset 0 0 0 2px currentColor; }
+.private-evidence-requests .per-action:focus-visible,.private-evidence-requests .per-row:focus-visible { outline:2px solid #285f50; outline-offset:3px; }
+.private-evidence-requests .per-row[aria-busy=true] { opacity:1; cursor:progress; background:#eef2ea; }
+@media(prefers-reduced-motion:reduce){.private-evidence-requests .per-busy-glyph { animation:none; }.private-evidence-requests .per-action,.private-evidence-requests .per-row,.private-evidence-requests .per-agenda-controls button { transition:none; }}
