@@ -17,8 +17,10 @@ owner-only workspace boundary, with no new roles, external mail or sharing.
    payloads fail closed. PostgreSQL uses row locks and SQLite serializes
    writes in a transaction. All operations are scoped to authenticated owner
    and workspace, not a client-supplied identity.
-5. The list currently displays the latest 50 records. The local review proof
-   uses SQLite, not a production PostgreSQL instance. SQLite is temporary on
+5. Export a selected request record as private metadata and its unverified
+   summary; no source corpus is copied. The list currently displays the latest
+   50 records. The local review proof uses SQLite, while the disposable
+   PostgreSQL CI gate checks repository transactions on a real server. SQLite is temporary on
    free Render; managed Postgres must be configured and tested before claiming
    restart durability or shared-team operation. No data migration is included.
 

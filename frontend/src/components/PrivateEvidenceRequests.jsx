@@ -1,10 +1,16 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {FileCheck2,RefreshCw} from 'lucide-react';
+import {Download,FileCheck2,RefreshCw} from 'lucide-react';
 import {evidenceRequestFetch} from '../api.js';
 import './privateEvidenceRequests.css';
 
 const labels={OPEN:'Awaiting response',REPLY_RECORDED:'Unverified reply recorded',CLOSED_REVIEWED:'Review closed'};
 const newId=()=>globalThis.crypto.randomUUID();
+function downloadRecord(record) {
+ const fields=['id','workspace_id','source_id','source_revision','question','owner_label','due_date','state','reply_summary','row_version','created_at','updated_at','freshness'];
+ const exported=Object.fromEntries(fields.map(k=>[k,record[k]]));
+ const blob=new Blob([JSON.stringify({schema:'trustlens-private-request-export-v1',record:exported,notice:'Private review metadata and unverified reply only. No source corpus; not an import or approval receipt.'},null,2)],{type:'application/json'});
+ const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='evidence-request-'+record.id+'.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 
 export default function PrivateEvidenceRequests({workspace,documents,ownerKey}) {
  const [listing,setListing]=useState(null),[sourceId,setSourceId]=useState(''),[revision,setRevision]=useState(null),[question,setQuestion]=useState(''),[ownerLabel,setOwnerLabel]=useState(''),[due,setDue]=useState(''),[selected,setSelected]=useState(null),[summary,setSummary]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -56,7 +62,7 @@ export default function PrivateEvidenceRequests({workspace,documents,ownerKey}) 
     {listing?.requests.length===0&&<p className="per-muted">No requests yet. Choose an existing source to create one.</p>}
     {listing?.requests.map(r=><button key={r.id} className={'per-row '+(selected?.id===r.id?'per-selected':'')} disabled={busy} onClick={()=>inspect(r)}><span><strong>{r.question}</strong><small>{r.owner_label||'Unassigned'} · {r.due_date||'No due date'}</small></span><span className="per-state">{labels[r.state]||'Unknown'}</span></button>)}
     {listing&&listing.requests.length===listing.limit&&<p className="per-muted">Showing latest {listing.limit} records.</p>}
-    {selected&&<article className="per-detail"><h3>{selected.question}</h3><p>{labels[selected.state]} · revision {selected.source_revision.slice(0,12)}…</p><p className={selected.freshness==='current'?'per-muted':'per-error'}>Source check: {selected.freshness.replaceAll('_',' ')}.</p>{selected.reply_summary&&<blockquote>{selected.reply_summary}</blockquote>}
+    {selected&&<article className="per-detail"><div className="per-detail-heading"><h3>{selected.question}</h3><button className="tl-secondary" onClick={()=>downloadRecord(selected)}><Download size={14}/> Export record</button></div><p>{labels[selected.state]} · revision {selected.source_revision.slice(0,12)}…</p><p className={selected.freshness==='current'?'per-muted':'per-error'}>Source check: {selected.freshness.replaceAll('_',' ')}.</p>{selected.reply_summary&&<blockquote>{selected.reply_summary}</blockquote>}
       {selected.freshness==='current'&&selected.state==='OPEN'&&<><label>Unverified reply summary<textarea rows={4} maxLength={1000} value={summary} onChange={e=>setSummary(e.target.value)} disabled={busy} placeholder="Summarize the source response; do not paste credentials or unrelated personal details."/></label><button className="tl-primary" disabled={busy||summary.trim().length<10} onClick={()=>transition('record_reply')}>Record for review</button></>}
       {selected.freshness==='current'&&selected.state==='REPLY_RECORDED'&&<button className="tl-secondary" disabled={busy} onClick={()=>transition('close_review')}>Close review record</button>}
       <p className="per-muted">Recording or closing a request does not approve the evidence, change source documents, or send messages.</p>
