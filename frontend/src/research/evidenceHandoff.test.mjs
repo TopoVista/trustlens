@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {investigate} from './engine.js';
+import {createTicket,stageReply,applyReply,updateTicket,emailDraft,handoffPacket} from './evidenceHandoff.js';
+const docs=[{title:'Atlas policy',text:'Atlas retention period is 30 days.'}],question='What is the Atlas recovery time objective?',result=investigate(docs,question);
+const ticket=createTicket(result,docs,1,'12345678-1234-1234-1234-123456789abc');
+const reply='Reference: '+ticket.id+'\nAtlas recovery time objective is 4 hours. Source: approved operational policy.';
+test('requests and replies preview exact evidence, remain unapproved',()=>{const s=stageReply(ticket,reply,result,docs);assert.equal(s.documents.length,2);assert.equal(s.facets[0].after,'reported');assert.equal(s.facets[0].citations[0].quote,'Atlas recovery time objective is 4 hours.');assert.equal(s.afterStatus,'HUMAN_REVIEW');assert.equal(applyReply(ticket,s,reply,result,docs).ticket.state,'REPLY_ADDED_REVIEW_REQUIRED')});
+test('exact reference, changed corpus and altered preview fail closed',()=>{assert.throws(()=>stageReply(ticket,reply.replace(ticket.id,ticket.id+'X'),result,docs));assert.throws(()=>stageReply(ticket,reply,result,[{...docs[0],text:docs[0].text+' revised'}]));const s=stageReply(ticket,reply,result,docs);assert.throws(()=>applyReply(ticket,{...s,afterStatus:'HOLD_CONFLICT'},reply,result,docs));});
+test('irrelevant and duplicate source rejected',()=>{assert.throws(()=>stageReply(ticket,'Reference: '+ticket.id+'\nThis is an unrelated message about lunch and dinner.',result,docs));assert.throws(()=>stageReply(ticket,'Reference: '+ticket.id+'\n'+docs[0].text,result,docs));});
+test('date checks and private corpus not included in export',()=>{assert.throws(()=>updateTicket(ticket,'due','2026-02-30'));const t=updateTicket(ticket,'due','2027-01-02');assert.match(emailDraft(t),/2027-01-02/);assert.ok(!JSON.stringify(handoffPacket(t)).includes(docs[0].text));});
