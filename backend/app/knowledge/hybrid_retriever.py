@@ -51,7 +51,7 @@ class HybridKnowledgeRetriever:
         Missing, nonlocal, dimension-mismatched or nonfinite vectors are
         recomputed by the local algorithm and persisted with its exact tag.
         """
-        stored = self.repo.get_chunk_embeddings(workspace_id)
+        stored = self.repo.get_chunk_embeddings(workspace_id, [c["id"] for c in chunks])
         vectors: Dict[str, np.ndarray] = {}
         pending: List[Dict[str, Any]] = []
 
@@ -99,14 +99,16 @@ class HybridKnowledgeRetriever:
     def prepare_snapshot(self, workspace_id: str):
         """Read one bounded workspace candidate snapshot per request.
 
-        The repository bounds workspace-wide chunk retrieval to 500. We freeze
-        text, metadata and vectors for ranking multiple search variants. This is
-        not a cross-table transactional version or a proof of current state.
+        The repository bounds ready chunks to 500 and joins just the metadata
+        used for citations in the same read. We freeze text and local vectors
+        for multiple search variants. This is not proof of current state.
         """
-        docs = {d["id"]: d for d in self.repo.get_documents(workspace_id)
-                if d.get("ingestion_status", "READY") == "READY"}
-        chunks = [c for c in self.repo.get_chunks(workspace_id)
-                  if c.get("document_id") in docs]
+        chunks = self.repo.get_retrieval_candidates(workspace_id)
+        docs = {c["document_id"]: {"title": c["document_title"],
+                                  "filename": c["filename"],
+                                  "authority_level": c["authority_level"],
+                                  "content_hash": c["content_hash"]}
+                for c in chunks}
         if not chunks:
             return ([], np.empty((0, 0), dtype=np.float32), {})
         expected_dim = self._get_model().encode([""], normalize_embeddings=True).shape[1]
