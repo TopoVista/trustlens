@@ -269,3 +269,24 @@ export async function getPublicDemoCase(caseId, signal) {
   if (!response.ok) throw new Error("The sample service is unavailable. Please retry.");
   return response.json();
 }
+
+// Explicitly bound to the currently displayed owner; never fall back to an
+// earlier account while awaiting a token during a workspace transition.
+export async function evidenceRequestFetch(workspaceId, ownerKey, suffix='', body=null, signal) {
+  if (!ownerKey || ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
+  const headers=await buildHeaders(body===null ? {} : {'Content-Type':'application/json'});
+  if (ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
+  if (currentTokenGetter && !headers.Authorization) throw new Error('Sign in again before accessing evidence requests.');
+  const response=await fetch(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/evidence-requests${suffix}`,{
+    headers,signal,method:body===null?'GET':'POST',...(body===null?{}:{body:JSON.stringify(body)})
+  });
+  if(ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
+  if(!response.ok){
+    let message=response.status===404?'Evidence request or source unavailable.':`Evidence request failed (${response.status}).`;
+    try {const data=await response.json();if(typeof data.detail==='string')message=data.detail;} catch{}
+    const error=new Error(message);error.status=response.status;throw error;
+  }
+  const data=await response.json();
+  if(ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
+  return data;
+}

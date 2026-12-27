@@ -220,6 +220,36 @@ def _apply_schema(conn) -> None:
         if "ingestion_error" not in doc_columns:
             cursor.execute("ALTER TABLE documents ADD COLUMN ingestion_error TEXT")
 
+    # Owner-scoped evidence follow-ups preserve metadata and revision references,
+    # not a duplicate corpus. Deleted sources remain visible as stale requests.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS evidence_requests (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        source_id TEXT NOT NULL,
+        source_revision TEXT NOT NULL,
+        question TEXT NOT NULL,
+        owner_label TEXT NOT NULL,
+        due_date TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('OPEN','REPLY_RECORDED','CLOSED_REVIEWED')),
+        reply_summary TEXT NOT NULL DEFAULT '',
+        row_version INTEGER NOT NULL DEFAULT 1,
+        create_hash TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS evidence_request_ops (
+        ticket_id TEXT NOT NULL REFERENCES evidence_requests(id) ON DELETE CASCADE,
+        operation_id TEXT NOT NULL,
+        request_hash TEXT NOT NULL,
+        resulting_version INTEGER NOT NULL,
+        PRIMARY KEY (ticket_id, operation_id)
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_evidence_requests_workspace ON evidence_requests(workspace_id, created_at)")
+
     # 3. Document Chunks (Precise passage coordinates)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS chunks (

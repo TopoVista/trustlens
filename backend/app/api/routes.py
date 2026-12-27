@@ -30,6 +30,8 @@ from app.specialists.relationship_agent import RelationshipAgent
 
 logger = logging.getLogger("trustlens.routes")
 router = APIRouter()
+from app.api.evidence_requests import router as evidence_request_router
+router.include_router(evidence_request_router)
 
 
 def _sse_event(event: str, payload: dict) -> str:
