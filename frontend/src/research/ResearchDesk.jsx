@@ -4,6 +4,8 @@ import {investigate,SAMPLE,LIMIT} from './engine.js';
 import {BRIEFS,makeInquiry,REVIEW_OPTIONS,EMPTY_REVIEW,makeDecisionDossier,reviewProgress,decisionSummary} from './decisionDossier.js';
 import FollowupPlan from './FollowupPlan.jsx';
 import DecisionMemo from './DecisionMemo.jsx';
+import SourceRevisionDesk from './SourceRevisionDesk.jsx';
+import {captureBaseline,REVISION_EXAMPLE} from './sourceRevision.js';
 import './research.css';
 
 const statusLabels={competing:'Competing reports',reported:'Direct report found',review:'Needs more evidence',unresolved:'No direct evidence'};
@@ -15,7 +17,7 @@ function fileDownload(data,filename='trustlens-investigation.json',type='applica
 export default function ResearchDesk({onPrivateWorkspace}){
  const [documents,setDocuments]=useState(empty),[question,setQuestion]=useState(''),[result,setResult]=useState(null),[error,setError]=useState(''),[selected,setSelected]=useState(1),[citation,setCitation]=useState(null),[synthetic,setSynthetic]=useState(false),[busy,setBusy]=useState(false),[expanded,setExpanded]=useState(0);
  const [brief,setBrief]=useState('service'),[subject,setSubject]=useState(''),[reviews,setReviews]=useState({});
- const [runId,setRunId]=useState(0);
+ const [runId,setRunId]=useState(0),[revisionDesk,setRevisionDesk]=useState(null);
  const revision=useRef(0),focus=useRef(null);
  function invalidate(){revision.current++;setReviews({});setResult(null);setCitation(null);setError('');setSynthetic(false)}
  function editDoc(i,key,value){invalidate();setDocuments(d=>d.map((doc,n)=>n===i?{...doc,[key]:value}:doc))}
@@ -53,10 +55,13 @@ export default function ResearchDesk({onPrivateWorkspace}){
  const updateReview=(key,value)=>setReviews(prev=>({...prev,[facet.id]:{...EMPTY_REVIEW,...prev[facet.id],[key]:value}}));
  const useBrief=()=>{try{const next=makeInquiry(brief,subject);invalidate();setQuestion(next)}catch(e){setError(e.message)}};
  const exportDecision=(asText)=>{const dossier=makeDecisionDossier(result,reviews,synthetic);if(asText)fileDownload(decisionSummary(dossier),'trustlens-decision-dossier.txt','text/plain');else fileDownload(dossier,'trustlens-decision-dossier.json')};
+ const startRevision=(example=false)=>{try{const baseline=example?captureBaseline({...REVISION_EXAMPLE,synthetic:true}):captureBaseline({documents,question,result,reviews,synthetic});setRevisionDesk({baseline,preset:example?REVISION_EXAMPLE:null});setError('')}catch(e){setError(e.message)}};
+ const applyRevision=next=>{revision.current++;const d=next.documents.map(x=>({...x}));setDocuments(d);setQuestion(next.question);setExpanded(null);setRevisionDesk(null);execute(d,next.question,next.synthetic)};
+ if(revisionDesk)return <section className="research-desk"><SourceRevisionDesk baseline={revisionDesk.baseline} preset={revisionDesk.preset} onBack={()=>setRevisionDesk(null)} onApply={applyRevision} onDownload={fileDownload}/></section>;
  return <section className="research-desk" aria-labelledby="research-title">
    <header className="research-titlebar">
      <div><h1 id="research-title">Evidence workbench</h1><p>Review competing reports, locate source excerpts and record the next decision.</p></div>
-     <div className="research-title-actions"><span className="research-mode"><LockKeyhole size={14}/> Local extractive mode</span><button className="research-secondary" type="button" onClick={onPrivateWorkspace}>Private workspace <ArrowUpRight size={15}/></button><button className="research-primary" type="button" onClick={sample} disabled={busy}>Run sample <ArrowRight size={15}/></button></div>
+     <div className="research-title-actions"><span className="research-mode"><LockKeyhole size={14}/> Local extractive mode</span><button className="research-secondary" type="button" onClick={onPrivateWorkspace}>Private workspace <ArrowUpRight size={15}/></button><button className="research-secondary" type="button" onClick={()=>startRevision(true)} disabled={busy}>Service policy change example <GitBranch size={15}/></button><button className="research-primary" type="button" onClick={sample} disabled={busy}>Run sample <ArrowRight size={15}/></button></div>
    </header>
 
    <div className="research-workspace">
@@ -75,7 +80,7 @@ export default function ResearchDesk({onPrivateWorkspace}){
          </details>{error&&<div role="alert" className="research-error"><AlertCircle size={16}/>{error}</div>}
        </section>
        {!result?<section className="research-empty"><h2>Your research will appear here.</h2><p>Expect source excerpts with character locations, actual retrieval actions, reported differences and open questions. A search hit is not proof.</p><div className="research-empty-line"><BookOpen size={17}/> Load the sample to explore the full evidence loop.</div></section>:<section className="research-result" aria-labelledby="research-result-title">
-         <div className="research-panel-head"><div>{synthetic&&<span className="research-synthetic">Synthetic sample</span>}<h2 id="research-result-title" ref={focus} tabIndex={-1}>Investigation dossier</h2><p>{result.stats.passages} indexed passages · {result.stats.sources} source documents</p></div><button type="button" className="research-secondary" onClick={()=>fileDownload(result)}><Download size={15}/> Export report</button></div>
+         <div className="research-panel-head"><div>{synthetic&&<span className="research-synthetic">Synthetic sample</span>}<h2 id="research-result-title" ref={focus} tabIndex={-1}>Investigation dossier</h2><p>{result.stats.passages} indexed passages · {result.stats.sources} source documents</p></div><div className="revision-dossier-actions"><button type="button" className="research-secondary" disabled={busy} onClick={()=>startRevision(false)}><GitBranch size={15}/> Capture baseline &amp; compare</button><button type="button" className="research-secondary" onClick={()=>fileDownload(result)}><Download size={15}/> Export report</button></div></div>
          <DecisionMemo result={result} reviews={reviews} synthetic={synthetic} onDownload={fileDownload} onQuestion={goQuestion} onPlan={openPlan}/>
          <div className="research-summary"><div><span>Direct reports</span><strong>{result.stats.reported}</strong></div><div className="research-attention"><span>Competing reports</span><strong>{result.stats.competing}</strong></div><div><span>Need more evidence</span><strong>{result.stats.unresolved}</strong></div></div>
          <p className="research-small">Counts describe the local retrieval outcome, not factual accuracy or certainty. No generative model is connected in this mode.</p>
