@@ -16,6 +16,7 @@ os.environ["DATABASE_URL"]=dsn
 from app.knowledge.db import ensure_schema,get_db_connection
 from app.knowledge.repository import KnowledgeRepository
 from app.knowledge.evidence_requests import EvidenceRequests,RequestConflict,RequestNotFound
+from app.knowledge.google_calendar import CalendarHandoff
 
 def must_reject(exc,fn,*args):
     try:
@@ -60,6 +61,40 @@ tickets.create(workspace,owner,fresh_id,source,rev2,"Review revised policy excep
 tickets.transition(workspace,owner,fresh_id,str(uuid4()),1,"record_reply","New synthetic reply needs review.")
 closed=tickets.transition(workspace,owner,fresh_id,str(uuid4()),2,"close_review","")
 assert closed["state"]=="CLOSED_REVIEWED" and closed["row_version"]==3
+# Calendar reservations use the same durable, workspace-locked transaction.
+# Synthetic provider only; no HTTP, credentials, or actual external effects.
+class FakeCalendar:
+    def __init__(self,fail=False): self.calls=0;self.fail=fail
+    def create_event(self,key,generation,event):
+        assert key==(owner,workspace) and generation=="synthetic-generation"
+        self.calls+=1
+        if self.fail: raise RuntimeError("synthetic ambiguous delivery")
+        return event["id"]
+
+calendar=CalendarHandoff()
+calendar_id=str(uuid4())
+tickets.create(workspace,owner,calendar_id,source,rev2,"Review revised policy deadline.","Operations","2027-01-05")
+preview=calendar.preview(workspace,owner,calendar_id,1,"synthetic-generation")
+fake=FakeCalendar()
+assert calendar.receipt(workspace,owner,calendar_id) is None
+must_reject(RequestNotFound,calendar.receipt,workspace,"other_synthetic_user",calendar_id)
+must_reject(RequestConflict,calendar.execute,workspace,owner,calendar_id,1,"synthetic-generation","0"*64,fake)
+def reserve():
+    return CalendarHandoff().execute(workspace,owner,calendar_id,1,"synthetic-generation",preview["review_hash"],fake)
+with ThreadPoolExecutor(max_workers=2) as pool:
+    results=list(pool.map(lambda _:reserve(),range(2)))
+assert fake.calls==1 and sorted(x["replayed"] for x in results)==[False,True]
+assert CalendarHandoff().receipt(workspace,owner,calendar_id)["status"]=="CONFIRMED"
+# A provider may succeed remotely before reporting an uncertain outcome.
+uncertain_id=str(uuid4())
+tickets.create(workspace,owner,uncertain_id,source,rev2,"Review revised retention deadline.","Operations","2027-01-06")
+unknown=calendar.preview(workspace,owner,uncertain_id,1,"synthetic-generation")
+failing=FakeCalendar(fail=True)
+for replay in (False,True):
+    response=CalendarHandoff().execute(workspace,owner,uncertain_id,1,"synthetic-generation",unknown["review_hash"],failing)
+    assert response["status"]=="PENDING_UNKNOWN" and response["replayed"]==replay
+assert failing.calls==1 and CalendarHandoff().receipt(workspace,owner,uncertain_id)["status"]=="PENDING_UNKNOWN"
+print("Disposable PostgreSQL: Calendar owner scope, exact preview, concurrent reserve, confirmed receipt, ambiguous replay passed.")
 with get_db_connection() as conn:
     conn.execute("DELETE FROM documents WHERE workspace_id=? AND id=?",(workspace,source))
 assert tickets.inspect(workspace,owner,fresh_id)["freshness"]=="source_unavailable"

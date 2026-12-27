@@ -250,6 +250,16 @@ def _apply_schema(conn) -> None:
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_evidence_requests_workspace ON evidence_requests(workspace_id, created_at)")
 
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS calendar_handoffs (
+        ticket_id TEXT NOT NULL REFERENCES evidence_requests(id) ON DELETE CASCADE,
+        request_version INTEGER NOT NULL,
+        event_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('PENDING_UNKNOWN','CONFIRMED')),
+        PRIMARY KEY(ticket_id)
+    )
+    """)
+
     # 3. Document Chunks (Precise passage coordinates)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS chunks (
