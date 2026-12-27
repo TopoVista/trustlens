@@ -1,0 +1,49 @@
+name: Evidence request PostgreSQL gate
+on:
+  pull_request:
+    paths:
+      - 'backend/app/knowledge/**'
+      - 'backend/app/api/evidence_requests.py'
+      - 'backend/scripts/check_evidence_requests_postgres.py'
+      - '.github/workflows/evidence-request-postgres.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'backend/app/knowledge/**'
+      - 'backend/app/api/evidence_requests.py'
+      - 'backend/scripts/check_evidence_requests_postgres.py'
+      - '.github/workflows/evidence-request-postgres.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: trustlens_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture -d trustlens_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'psycopg[binary]>=3.2,<4'
+      - name: Real PostgreSQL synthetic request lifecycle
+        env:
+          TRUSTLENS_DISPOSABLE_POSTGRES: '1'
+          TRUSTLENS_TEST_POSTGRES_DSN: postgresql://fixture:fixture@127.0.0.1:5432/trustlens_fixture
+          PYTHONPATH: backend
+        run: python backend/scripts/check_evidence_requests_postgres.py
