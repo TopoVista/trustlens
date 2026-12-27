@@ -3,6 +3,7 @@ import {ArrowUpRight,ArrowRight,BookOpen,ChevronDown,Download,FileText,GitBranch
 import {investigate,SAMPLE,LIMIT} from './engine.js';
 import {BRIEFS,makeInquiry,REVIEW_OPTIONS,EMPTY_REVIEW,makeDecisionDossier,reviewProgress,decisionSummary} from './decisionDossier.js';
 import FollowupPlan from './FollowupPlan.jsx';
+import DecisionMemo from './DecisionMemo.jsx';
 import './research.css';
 
 const statusLabels={competing:'Competing reports',reported:'Direct report found',review:'Needs more evidence',unresolved:'No direct evidence'};
@@ -43,6 +44,8 @@ export default function ResearchDesk({onPrivateWorkspace}){
  const byId=id=>result?.citations.find(c=>c.id===id);
  const chosen=citation?byId(citation):null;
  const openCitation=id=>{setCitation(id);requestAnimationFrame(()=>document.getElementById('research-citation')?.focus({preventScroll:true}))};
+ const goQuestion=id=>{setSelected(id);setCitation(null);requestAnimationFrame(()=>{const heading=document.getElementById('research-active-question');heading?.focus({preventScroll:true});heading?.scrollIntoView({block:'start',behavior:'auto'})})};
+ const openPlan=()=>{const el=document.querySelector('.followup-plan');if(el){el.open=true;const control=el.querySelector('summary');control?.focus({preventScroll:true});el.scrollIntoView({block:'start',behavior:'auto'})}};
  const sourceCount=documents.filter(d=>d.text.trim()).length;
  const briefChoice=BRIEFS.find(b=>b.id===brief);
  const review=facet?(reviews[facet.id]||EMPTY_REVIEW):EMPTY_REVIEW;
@@ -73,11 +76,12 @@ export default function ResearchDesk({onPrivateWorkspace}){
        </section>
        {!result?<section className="research-empty"><h2>Your research will appear here.</h2><p>Expect source excerpts with character locations, actual retrieval actions, reported differences and open questions. A search hit is not proof.</p><div className="research-empty-line"><BookOpen size={17}/> Load the sample to explore the full evidence loop.</div></section>:<section className="research-result" aria-labelledby="research-result-title">
          <div className="research-panel-head"><div>{synthetic&&<span className="research-synthetic">Synthetic sample</span>}<h2 id="research-result-title" ref={focus} tabIndex={-1}>Investigation dossier</h2><p>{result.stats.passages} indexed passages · {result.stats.sources} source documents</p></div><button type="button" className="research-secondary" onClick={()=>fileDownload(result)}><Download size={15}/> Export report</button></div>
+         <DecisionMemo result={result} reviews={reviews} synthetic={synthetic} onDownload={fileDownload} onQuestion={goQuestion} onPlan={openPlan}/>
          <div className="research-summary"><div><span>Direct reports</span><strong>{result.stats.reported}</strong></div><div className="research-attention"><span>Competing reports</span><strong>{result.stats.competing}</strong></div><div><span>Need more evidence</span><strong>{result.stats.unresolved}</strong></div></div>
          <p className="research-small">Counts describe the local retrieval outcome, not factual accuracy or certainty. No generative model is connected in this mode.</p>
          <section className="research-dossier-controls" aria-label="Human review progress"><div><strong>{progress.reviewed} / {progress.total} questions marked · {progress.followups} follow-ups or escalations</strong><p>Review is a human annotation, not a source verification or approval. Export contains source excerpts and notes; check confidentiality before sharing.</p></div><div className="research-actions"><button className="research-secondary" type="button" onClick={()=>exportDecision(false)}>Decision JSON</button><button className="research-secondary" type="button" onClick={()=>exportDecision(true)}>Copy-ready text file</button></div></section>
          {progress.followups>0&&<details className="research-followups"><summary>Open follow-up list ({progress.followups})</summary><ul>{result.facets.filter(f=>['followup','blocked'].includes(reviews[f.id]?.disposition)).map(f=><li key={f.id}><button type="button" className="research-link" onClick={()=>{setSelected(f.id);setCitation(null)}}>Q{f.id}: {f.question}</button><span>{reviews[f.id].owner||'Unassigned'} · {reviews[f.id].action||'Next action not recorded'}</span></li>)}</ul></details>}
-         <FollowupPlan key={runId} result={result} reviews={reviews} synthetic={synthetic} onDownload={fileDownload} onQuestion={id=>{setSelected(id);setCitation(null);requestAnimationFrame(()=>{const heading=document.getElementById('research-active-question');heading?.focus({preventScroll:true});heading?.scrollIntoView({block:'start',behavior:'auto'})})}}/>
+         <FollowupPlan key={runId} result={result} reviews={reviews} synthetic={synthetic} onDownload={fileDownload} onQuestion={goQuestion}/>
          <nav className="research-facets" aria-label="Subquestions">{result.facets.map(f=><button type="button" key={f.id} aria-pressed={selected===f.id} onClick={()=>{setSelected(f.id);setCitation(null)}}><span>Q{f.id}</span><strong>{f.question}</strong><small className={'research-status '+f.status}>{statusLabels[f.status]}</small></button>)}</nav>
          {facet&&<article className="research-detail"><div className="research-evidence-body">
            <div className="research-detail-heading"><div><h3 id="research-active-question" tabIndex={-1}>{facet.question}?</h3></div><span className={'research-status '+facet.status}>{statusLabels[facet.status]}</span></div>
