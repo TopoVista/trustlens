@@ -34,6 +34,8 @@ from app.api.evidence_requests import router as evidence_request_router
 router.include_router(evidence_request_router)
 from app.api.google_calendar import router as google_calendar_router
 router.include_router(google_calendar_router)
+from app.api.gmail_reminders import router as gmail_reminders_router
+router.include_router(gmail_reminders_router)
 
 
 def _sse_event(event: str, payload: dict) -> str:

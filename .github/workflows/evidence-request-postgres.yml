@@ -59,10 +59,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install 'psycopg[binary]>=3.2,<4' 'httpx==0.29.0'
+      - run: python -m pip install 'psycopg[binary]>=3.2,<4' 'httpx==0.29.0' 'PyJWT[crypto]==2.15.1' 'cryptography==51.0.1'
       - name: Real PostgreSQL synthetic request lifecycle
         env:
           TRUSTLENS_DISPOSABLE_POSTGRES: '1'
           TRUSTLENS_TEST_POSTGRES_DSN: postgresql://fixture:fixture@127.0.0.1:5432/trustlens_fixture
           PYTHONPATH: backend
         run: python backend/scripts/check_evidence_requests_postgres.py
+  gmail-synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned test runtime
+        run: python -m pip install -r backend/requirements-prod.txt pytest
+      - name: Synthetic Gmail identity and owner review only
+        env:
+          PYTHONPATH: backend
+        run: python -m pytest -q tests/test_gmail_reminders.py tests/test_gmail_oauth_link.py
