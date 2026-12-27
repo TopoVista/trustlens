@@ -290,3 +290,21 @@ export async function evidenceRequestFetch(workspaceId, ownerKey, suffix='', bod
   if(ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
   return data;
 }
+
+// Google OAuth codes never enter logs, storage or request URLs. Use the exact
+// current owner before and after token acquisition and response parsing.
+export async function googleCalendarFetch(workspaceId, ownerKey, suffix='', body=null, signal) {
+  if (!ownerKey || ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
+  const headers=await buildHeaders(body===null ? {} : {'Content-Type':'application/json'});
+  if (ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
+  if (currentTokenGetter && !headers.Authorization) throw new Error('Sign in again before connecting Calendar.');
+  if (!/^\/(authorize|complete|disconnect|preview|confirm|receipts\/[0-9a-f-]{36})$/.test(suffix) && suffix!=='') throw new Error('Invalid Calendar action.');
+  const response=await fetch(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/google-calendar${suffix}`,{
+    headers,signal,method:body===null?'GET':'POST',cache:'no-store',...(body===null?{}:{body:JSON.stringify(body)})
+  });
+  if(ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
+  if(!response.ok){ const error=new Error(response.status===409?'Calendar authorization or evidence changed. Refresh and try again.':`Calendar action unavailable (${response.status}).`);error.status=response.status;throw error; }
+  const data=await response.json();
+  if(ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
+  return data;
+}
