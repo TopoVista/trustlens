@@ -28,3 +28,17 @@ The local browser test uses a disposable database and synthetic documents.
 The source revision is proof of one selected source's exact captured fields,
 not a signed or complete decision/retrieval receipt. A newly added different
 document could change a business decision and requires a new human review.
+
+## Follow-up agenda
+
+The private request list groups the loaded records by open, awaiting human
+review, overdue, due today through six days ahead, and closed. Date filters
+overlap deliberately; they are not a complete inventory, as the API returns the
+latest 50 records only. Unknown/undated records are never counted as overdue.
+Before any calendar export, the user must explicitly confirm the selected
+tentative all-day reminder. A fresh authenticated inspection must still match
+the original workspace, selected request, source ID and exact revision, row
+version, state and due date. The export contains a fixed generic title, request
+UUID and date, with no source text, question, owner label or reply. There is no
+external calendar write or automated action; manually importing the file is
+optional and an already-imported event does not update itself.
