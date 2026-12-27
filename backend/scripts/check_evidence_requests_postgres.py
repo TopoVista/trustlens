@@ -17,6 +17,7 @@ from app.knowledge.db import ensure_schema,get_db_connection
 from app.knowledge.repository import KnowledgeRepository
 from app.knowledge.evidence_requests import EvidenceRequests,RequestConflict,RequestNotFound
 from app.knowledge.google_calendar import CalendarHandoff
+from app.knowledge.decision_register import DecisionRegister
 
 def must_reject(exc,fn,*args):
     try:
@@ -61,6 +62,40 @@ tickets.create(workspace,owner,fresh_id,source,rev2,"Review revised policy excep
 tickets.transition(workspace,owner,fresh_id,str(uuid4()),1,"record_reply","New synthetic reply needs review.")
 closed=tickets.transition(workspace,owner,fresh_id,str(uuid4()),2,"close_review","")
 assert closed["state"]=="CLOSED_REVIEWED" and closed["row_version"]==3
+# Decision records are human confirmation only and reference the exact closed review.
+register=DecisionRegister()
+assert register.review(workspace,owner,fresh_id)["row_version"]==3
+decision_id=str(uuid4())
+decision_args=(workspace,owner,decision_id,fresh_id,3,rev2,"HOLD",
+               "Await independent assurance.","Ask Operations to confirm controls.",
+               "Operations","2027-01-08")
+def record_decision():
+    return DecisionRegister().create_decision(*decision_args)
+with ThreadPoolExecutor(max_workers=2) as pool:
+    recorded=list(pool.map(lambda _:record_decision(),range(2)))
+assert sorted(r["replayed"] for r in recorded)==[False,True]
+assert DecisionRegister().list_decisions(workspace,owner)[0]["id"]==decision_id
+assert register.inspect_decision(workspace,owner,decision_id)["freshness"]=="current"
+must_reject(RequestNotFound,register.inspect_decision,workspace,"other_synthetic_user",decision_id)
+must_reject(RequestConflict,register.create_decision,workspace,owner,str(uuid4()),*decision_args[3:])
+# The integrated retrieval query must work in the production SQL dialect,
+# apply source readiness before the candidate bound, and ignore corrupt cache
+# entries. All data here is fabricated in this disposable fixture service.
+failed_doc=store.add_document(workspace,"Synthetic unfinished import","failed.txt","text","Unfinished.",ingestion_status="FAILED")
+ready_chunk="ready_"+uuid4().hex
+failed_chunk="failed_"+uuid4().hex
+store.add_chunks([
+    {"id":ready_chunk,"workspace_id":workspace,"document_id":source,"chunk_index":0,"text":"Revised retention is 90 days."},
+    {"id":failed_chunk,"workspace_id":workspace,"document_id":failed_doc,"chunk_index":0,"text":"Unfinished."},
+])
+store.set_chunk_embedding(workspace,ready_chunk,b"bad",512,"LOCAL_HASH_V1")
+assert [r["id"] for r in store.get_retrieval_candidates(workspace)]==[ready_chunk]
+assert "raw_content" not in store.get_retrieval_candidates(workspace)[0]
+assert store.get_chunk_embeddings(workspace,[ready_chunk])=={}
+store.set_chunk_embedding(workspace,ready_chunk,b"\0"*2048,512,"LOCAL_HASH_V1")
+vectors=store.get_chunk_embeddings(workspace,[ready_chunk])
+assert set(vectors)=={ready_chunk} and vectors[ready_chunk][0].shape==(512,)
+print("Disposable PostgreSQL: readiness join, bounded metadata and candidate cache decoding passed.")
 # Calendar reservations use the same durable, workspace-locked transaction.
 # Synthetic provider only; no HTTP, credentials, or actual external effects.
 class FakeCalendar:
@@ -98,4 +133,6 @@ print("Disposable PostgreSQL: Calendar owner scope, exact preview, concurrent re
 with get_db_connection() as conn:
     conn.execute("DELETE FROM documents WHERE workspace_id=? AND id=?",(workspace,source))
 assert tickets.inspect(workspace,owner,fresh_id)["freshness"]=="source_unavailable"
+assert register.inspect_decision(workspace,owner,decision_id)["freshness"]=="revisit_required"
+print("Disposable PostgreSQL: decision record, replay, isolation and stale-source gates passed.")
 print("Disposable PostgreSQL: owner scope, reopen, concurrency, replay, stale revision, explicit review and source deletion passed.")

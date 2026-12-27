@@ -308,3 +308,22 @@ export async function googleCalendarFetch(workspaceId, ownerKey, suffix='', body
   if(ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
   return data;
 }
+
+// Decision register uses the same account binding as evidence requests and
+// accepts only the bounded review/record operations.
+export async function decisionRegisterFetch(workspaceId, ownerKey, suffix='', body=null, signal) {
+  if (!ownerKey || ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
+  if (suffix!=='' && !/^\/(?:review\/)?[0-9a-f-]{36}$/.test(suffix)) throw new Error('Unknown decision operation.');
+  if (body!==null && suffix!=='') throw new Error('Unknown decision operation.');
+  const headers=await buildHeaders(body===null ? {} : {'Content-Type':'application/json'});
+  if (ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
+  if (currentTokenGetter && !headers.Authorization) throw new Error('Sign in again before accessing decisions.');
+  const response=await fetch(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/decisions${suffix}`,{
+    headers, signal, cache:'no-store', method:body===null?'GET':'POST', ...(body===null?{}:{body:JSON.stringify(body)})
+  });
+  if (ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
+  const data=await response.json();
+  if (ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
+  if (!response.ok) throw new Error(typeof data.detail==='string'?data.detail:`Decision operation failed (${response.status}).`);
+  return data;
+}

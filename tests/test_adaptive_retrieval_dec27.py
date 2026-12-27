@@ -130,11 +130,11 @@ def test_real_retriever_does_not_mix_workspaces_or_reindex_between_queries(tmp_p
     old=real.retrieve_snapshot(previous,"What is Atlas budget?",6)
     baseline=evidence_answer("What is Atlas budget?",old)
     calls=[]
-    orig=repo.get_chunks
+    orig=repo.get_retrieval_candidates
     def tracked(*args,**kwargs):
         calls.append(args[0])
         return orig(*args,**kwargs)
-    monkeypatch.setattr(repo,"get_chunks",tracked)
+    monkeypatch.setattr(repo,"get_retrieval_candidates",tracked)
     planner=AnalysisPlanner(repo)
     result=asyncio.run(planner.execute_plan(ws,"What is Atlas budget?"))
     assert calls==[ws]
