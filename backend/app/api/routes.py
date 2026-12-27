@@ -32,6 +32,8 @@ logger = logging.getLogger("trustlens.routes")
 router = APIRouter()
 from app.api.evidence_requests import router as evidence_request_router
 router.include_router(evidence_request_router)
+from app.api.decision_register import router as decision_register_router
+router.include_router(decision_register_router)
 from app.api.google_calendar import router as google_calendar_router
 router.include_router(google_calendar_router)
 
