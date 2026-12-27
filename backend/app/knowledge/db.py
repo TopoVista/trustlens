@@ -260,6 +260,18 @@ def _apply_schema(conn) -> None:
     )
     """)
 
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS workspace_mcp_reservations (
+        ticket_id TEXT NOT NULL REFERENCES evidence_requests(id) ON DELETE CASCADE,
+        service TEXT NOT NULL CHECK(service IN ('gmail','calendar')),
+        owner_user_id TEXT NOT NULL,
+        request_version INTEGER NOT NULL,
+        intent_digest TEXT,
+        status TEXT NOT NULL CHECK(status IN ('reserved','awaiting_human','uncertain','completed_unverified','provider_error')),
+        PRIMARY KEY(ticket_id,service)
+    )
+    """)
+
     # 3. Document Chunks (Precise passage coordinates)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS chunks (

@@ -308,3 +308,20 @@ export async function googleCalendarFetch(workspaceId, ownerKey, suffix='', body
   if(ownerKey!==currentUserId || signal?.aborted) throw new Error('Account changed. Reopen this workspace.');
   return data;
 }
+
+// Workspace MCP review: owner-bound API calls, no OAuth codes in URLs or logs.
+export async function workspaceMCPFetch(workspaceId,ownerKey,service,suffix='',body=null,signal){
+  if(!['gmail','calendar'].includes(service)||(!/^\/(authorize|complete|link|preview|confirm|respond|disconnect|receipts\/[0-9a-f-]{36})$/.test(suffix)&&suffix!==''))throw Error('Invalid Workspace action.');
+  if(!ownerKey||ownerKey!==currentUserId||signal?.aborted)throw Error('Account changed. Reopen this workspace.');
+  const headers=await buildHeaders(body===null?{}:{'Content-Type':'application/json'});
+  if(ownerKey!==currentUserId||signal?.aborted)throw Error('Account changed. Reopen this workspace.');
+  if(!headers.Authorization)throw Error('Verified app session required.');
+  const res=await fetch(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/workspace-mcp/${service}${suffix}`,{
+   headers,signal,method:body===null?'GET':'POST',cache:'no-store',...(body===null?{}:{body:JSON.stringify(body)})
+  });
+  if(ownerKey!==currentUserId||signal?.aborted)throw Error('Account changed. Reopen this workspace.');
+  if(!res.ok){ const error=new Error(res.status===409?'Review changed or became unavailable. Inspect the current record.':`Workspace review unavailable (${res.status}).`);error.status=res.status;throw error; }
+  const data=await res.json();
+  if(ownerKey!==currentUserId||signal?.aborted)throw Error('Account changed. Reopen this workspace.');
+  return data;
+}

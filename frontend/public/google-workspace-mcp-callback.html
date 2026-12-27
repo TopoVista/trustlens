@@ -1,0 +1,6 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1"><title>TrustLens Workspace review callback</title><script>
+(()=>{const q=new URLSearchParams(location.search);const state=q.get('state');const code=q.get('code');const error=q.has('error');history.replaceState(null,'',location.pathname);
+if(window.opener&&q.getAll('state').length===1&&state&&/^[A-Za-z0-9_-]{20,128}$/.test(state)&&(error||(q.getAll('code').length===1&&code&&code.length<=4096))){
+window.opener.postMessage({type:'trustlens-google-workspace-mcp-callback',state,code:error?null:code,error},location.origin);window.close();
+}})();
+</script></head><body><main><h1>Return to TrustLens</h1><p>This review-only callback is not a connected Workspace service.</p></main></body></html>
