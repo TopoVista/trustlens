@@ -2,6 +2,7 @@ import React,{useRef,useState} from 'react';
 import {ArrowUpRight,ArrowRight,BookOpen,ChevronDown,Download,FileText,GitBranch,Layers,LockKeyhole,Plus,Search,ShieldCheck,Trash2,Upload,AlertCircle} from 'lucide-react';
 import {investigate,SAMPLE,LIMIT} from './engine.js';
 import {BRIEFS,makeInquiry,REVIEW_OPTIONS,EMPTY_REVIEW,makeDecisionDossier,reviewProgress,decisionSummary} from './decisionDossier.js';
+import FollowupPlan from './FollowupPlan.jsx';
 import './research.css';
 
 const statusLabels={competing:'Competing reports',reported:'Direct report found',review:'Needs more evidence',unresolved:'No direct evidence'};
@@ -13,6 +14,7 @@ function fileDownload(data,filename='trustlens-investigation.json',type='applica
 export default function ResearchDesk({onPrivateWorkspace}){
  const [documents,setDocuments]=useState(empty),[question,setQuestion]=useState(''),[result,setResult]=useState(null),[error,setError]=useState(''),[selected,setSelected]=useState(1),[citation,setCitation]=useState(null),[synthetic,setSynthetic]=useState(false),[busy,setBusy]=useState(false),[expanded,setExpanded]=useState(0);
  const [brief,setBrief]=useState('service'),[subject,setSubject]=useState(''),[reviews,setReviews]=useState({});
+ const [runId,setRunId]=useState(0);
  const revision=useRef(0),focus=useRef(null);
  function invalidate(){revision.current++;setReviews({});setResult(null);setCitation(null);setError('');setSynthetic(false)}
  function editDoc(i,key,value){invalidate();setDocuments(d=>d.map((doc,n)=>n===i?{...doc,[key]:value}:doc))}
@@ -32,7 +34,7 @@ export default function ResearchDesk({onPrivateWorkspace}){
  }
  function execute(d,q,sample=false){
   setError('');setResult(null);setCitation(null);setReviews({});
-  try{const next=investigate(d,q);setResult(next);setSelected(1);setSynthetic(sample);requestAnimationFrame(()=>{focus.current?.focus({preventScroll:true});if(window.innerWidth<720)focus.current?.closest('.research-result')?.scrollIntoView({block:'start',behavior:'auto'})});}
+  try{const next=investigate(d,q);setRunId(id=>id+1);setResult(next);setSelected(1);setSynthetic(sample);requestAnimationFrame(()=>{focus.current?.focus({preventScroll:true});if(window.innerWidth<720)focus.current?.closest('.research-result')?.scrollIntoView({block:'start',behavior:'auto'})});}
   catch(err){setError(err.message)}
  }
  function sample(){revision.current++;const d=SAMPLE.documents.map(x=>({...x}));setDocuments(d);setExpanded(null);setQuestion(SAMPLE.question);execute(d,SAMPLE.question,true)}
@@ -75,9 +77,10 @@ export default function ResearchDesk({onPrivateWorkspace}){
          <p className="research-small">Counts describe the local retrieval outcome, not factual accuracy or certainty. No generative model is connected in this mode.</p>
          <section className="research-dossier-controls" aria-label="Human review progress"><div><strong>{progress.reviewed} / {progress.total} questions marked · {progress.followups} follow-ups or escalations</strong><p>Review is a human annotation, not a source verification or approval. Export contains source excerpts and notes; check confidentiality before sharing.</p></div><div className="research-actions"><button className="research-secondary" type="button" onClick={()=>exportDecision(false)}>Decision JSON</button><button className="research-secondary" type="button" onClick={()=>exportDecision(true)}>Copy-ready text file</button></div></section>
          {progress.followups>0&&<details className="research-followups"><summary>Open follow-up list ({progress.followups})</summary><ul>{result.facets.filter(f=>['followup','blocked'].includes(reviews[f.id]?.disposition)).map(f=><li key={f.id}><button type="button" className="research-link" onClick={()=>{setSelected(f.id);setCitation(null)}}>Q{f.id}: {f.question}</button><span>{reviews[f.id].owner||'Unassigned'} · {reviews[f.id].action||'Next action not recorded'}</span></li>)}</ul></details>}
+         <FollowupPlan key={runId} result={result} reviews={reviews} synthetic={synthetic} onDownload={fileDownload} onQuestion={id=>{setSelected(id);setCitation(null);requestAnimationFrame(()=>{const heading=document.getElementById('research-active-question');heading?.focus({preventScroll:true});heading?.scrollIntoView({block:'start',behavior:'auto'})})}}/>
          <nav className="research-facets" aria-label="Subquestions">{result.facets.map(f=><button type="button" key={f.id} aria-pressed={selected===f.id} onClick={()=>{setSelected(f.id);setCitation(null)}}><span>Q{f.id}</span><strong>{f.question}</strong><small className={'research-status '+f.status}>{statusLabels[f.status]}</small></button>)}</nav>
          {facet&&<article className="research-detail"><div className="research-evidence-body">
-           <div className="research-detail-heading"><div><h3>{facet.question}?</h3></div><span className={'research-status '+facet.status}>{statusLabels[facet.status]}</span></div>
+           <div className="research-detail-heading"><div><h3 id="research-active-question" tabIndex={-1}>{facet.question}?</h3></div><span className={'research-status '+facet.status}>{statusLabels[facet.status]}</span></div>
            {facet.bridge.length>0&&<div className="research-bridge"><GitBranch size={17}/><div><strong>Documented connection used for retrieval</strong><p>{facet.bridge.map((e,i)=><React.Fragment key={e.passage+e.a+e.b}>{i>0?' · ':''}{e.a} ↔ {e.b} <button className="research-cite" onClick={()=>openCitation(e.passage)}>[{e.passage}]</button></React.Fragment>)}</p></div></div>}
            {facet.differences.map((diff,i)=><section className="research-conflict" key={i}><div><h4>{diff.description}</h4></div><div className="research-pair">{[diff.a,diff.b].map(id=>{const c=byId(id);return c&&<blockquote key={id}><span>{c.title}</span><p>{c.quote}</p><button className="research-cite" onClick={()=>openCitation(id)}>Inspect [{id}]</button></blockquote>})}</div></section>)}
            <div className="research-section-head"><h4>Retrieved excerpts</h4><span>{facet.citationIds.length} selected</span></div>
