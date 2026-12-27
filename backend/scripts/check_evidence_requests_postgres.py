@@ -95,6 +95,45 @@ for replay in (False,True):
     assert response["status"]=="PENDING_UNKNOWN" and response["replayed"]==replay
 assert failing.calls==1 and CalendarHandoff().receipt(workspace,owner,uncertain_id)["status"]=="PENDING_UNKNOWN"
 print("Disposable PostgreSQL: Calendar owner scope, exact preview, concurrent reserve, confirmed receipt, ambiguous replay passed.")
+# Gmail journal gate uses synthetic fixture only and deliberately tests the
+# same durable PostgreSQL owner/workspace locking and reservation path.
+from app.knowledge.gmail_reminders import GmailReminders, SyntheticGmailSession, VerifiedSelf
+import time
+
+gmail=GmailReminders()
+gmail_ticket=str(uuid4())
+tickets.create(workspace,owner,gmail_ticket,source,rev2,"Synthetic Gmail follow-up.","Operations","2027-01-07")
+gmail_calls=[]
+gmail_email="synthetic.fixture@gmail.com"
+def gmail_transport(payload):
+    gmail_calls.append(payload)
+    return {"id":"synthetic-gmail-message"}
+session=SyntheticGmailSession(VerifiedSelf(owner,workspace,"synthetic-subject",gmail_email,int(time.time())+600),gmail_transport)
+gmail_preview=gmail.preview(workspace,owner,gmail_email,gmail_ticket,1,session)
+assert gmail.receipt(workspace,owner,gmail_ticket) is None
+must_reject(RequestNotFound,gmail.receipt,workspace,"other_synthetic_user",gmail_ticket)
+must_reject(RequestConflict,gmail.confirm,workspace,owner,gmail_email,gmail_ticket,1,gmail_preview["review_id"],"0"*64,session)
+def reserve_gmail():
+    return GmailReminders().confirm(workspace,owner,gmail_email,gmail_ticket,1,gmail_preview["review_id"],gmail_preview["review_hash"],session)
+with ThreadPoolExecutor(max_workers=2) as pool:
+    results=list(pool.map(lambda _:reserve_gmail(),range(2)))
+assert len(gmail_calls)==1 and sorted(x["replayed"] for x in results)==[False,True]
+assert GmailReminders().receipt(workspace,owner,gmail_ticket)["status"]=="SYNTHETIC_ACCEPTED"
+gmail_unknown_id=str(uuid4())
+tickets.create(workspace,owner,gmail_unknown_id,source,rev2,"Synthetic unknown reminder.","Operations","2027-01-08")
+unknown_calls=[]
+def unknown_transport(payload):
+    unknown_calls.append(payload)
+    raise TimeoutError("Synthetic ambiguous submission.")
+unknown_session=SyntheticGmailSession(VerifiedSelf(owner,workspace,"synthetic-subject",gmail_email,int(time.time())+600),unknown_transport)
+unknown_review=gmail.preview(workspace,owner,gmail_email,gmail_unknown_id,1,unknown_session)
+for replayed in (False,True):
+    result=gmail.confirm(workspace,owner,gmail_email,gmail_unknown_id,1,unknown_review["review_id"],unknown_review["review_hash"],unknown_session)
+    assert result["status"]=="PENDING_UNKNOWN" and result["replayed"] is replayed
+assert len(unknown_calls)==1
+assert GmailReminders().receipt(workspace,owner,gmail_unknown_id)["status"]=="PENDING_UNKNOWN"
+print("Disposable PostgreSQL: Gmail synthetic exact review, isolation, concurrent reserve and uncertain replay passed.")
+
 with get_db_connection() as conn:
     conn.execute("DELETE FROM documents WHERE workspace_id=? AND id=?",(workspace,source))
 assert tickets.inspect(workspace,owner,fresh_id)["freshness"]=="source_unavailable"

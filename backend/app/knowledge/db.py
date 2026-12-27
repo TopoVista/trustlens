@@ -260,6 +260,16 @@ def _apply_schema(conn) -> None:
     )
     """)
 
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS gmail_reminders (
+        ticket_id TEXT PRIMARY KEY REFERENCES evidence_requests(id) ON DELETE CASCADE,
+        request_version INTEGER NOT NULL,
+        review_hash TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('PENDING_UNKNOWN','SYNTHETIC_ACCEPTED')),
+        provider_message_id TEXT
+    )
+    """)
+
     # 3. Document Chunks (Precise passage coordinates)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS chunks (
