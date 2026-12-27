@@ -204,6 +204,28 @@ class KnowledgeRepository:
                 ).fetchall()
             return [dict(r) for r in rows]
 
+    def get_retrieval_candidates(self, workspace_id: str) -> List[Dict[str, Any]]:
+        """Select only ready chunks and their needed source metadata in one bounded read.
+
+        Raw documents are not loaded into the retrieval request. The join
+        applies workspace and ingestion status before LIMIT, so failed or
+        incomplete imports cannot crowd out ready chunks.
+        """
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT c.id, c.workspace_id, c.document_id, c.chunk_index, c.text,
+                       c.location_info, d.title AS document_title, d.filename,
+                       d.authority_level, d.content_hash
+                FROM chunks c JOIN documents d
+                    ON d.id = c.document_id AND d.workspace_id = c.workspace_id
+                WHERE c.workspace_id = ? AND d.ingestion_status = 'READY'
+                ORDER BY c.created_at DESC, c.id ASC LIMIT 500
+                """,
+                (workspace_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     # --- Chunk embeddings (lightweight persistent vector store) ---
 
     def set_chunk_embedding(
@@ -229,7 +251,7 @@ class KnowledgeRepository:
                 (chunk_id, workspace_id, embedding_bytes, int(dim), model),
             )
 
-    def get_chunk_embeddings(self, workspace_id: str) -> Dict[str, Tuple[Any, str]]:
+    def get_chunk_embeddings(self, workspace_id: str, chunk_ids: Optional[List[str]] = None) -> Dict[str, Tuple[Any, str]]:
         """Returns {chunk_id: (embedding vector, model_name)} for a workspace.
 
         Embedding vectors are decoded from float32 BLOBs into numpy arrays so
@@ -238,13 +260,25 @@ class KnowledgeRepository:
         import numpy as np
 
         result: Dict[str, Tuple[Any, str]] = {}
+        query = "SELECT chunk_id, embedding, model FROM chunk_embeddings WHERE workspace_id = ?"
+        params: Tuple[Any, ...] = (workspace_id,)
+        if chunk_ids is not None:
+            ids = list(dict.fromkeys(chunk_ids))
+            if not ids:
+                return result
+            if len(ids) > 500:
+                raise ValueError("Retrieval embedding selection exceeds candidate bound")
+            query += " AND chunk_id IN (" + ",".join("?" for _ in ids) + ")"
+            params += tuple(ids)
         with self._get_conn() as conn:
-            rows = conn.execute(
-                "SELECT chunk_id, embedding, model FROM chunk_embeddings WHERE workspace_id = ?",
-                (workspace_id,),
-            ).fetchall()
+            rows = conn.execute(query, params).fetchall()
         for r in rows:
-            result[r["chunk_id"]] = (np.frombuffer(bytes(r["embedding"]), dtype=np.float32).copy(), r["model"])
+            try:
+                vector = np.frombuffer(bytes(r["embedding"]), dtype=np.float32).copy()
+            except (TypeError, ValueError):
+                # A malformed cache entry is a cache miss, not a failed query.
+                continue
+            result[r["chunk_id"]] = (vector, r["model"])
         return result
 
     # --- 3. Entities & Relationships ---
