@@ -15,6 +15,7 @@ import HealthAuditDashboard from './components/HealthAuditDashboard.jsx';
 import KnowledgeGraphTimeline from './components/KnowledgeGraphTimeline.jsx';
 import KnowledgeMap from './components/KnowledgeMap.jsx';
 import DocumentLibrary from './components/DocumentLibrary.jsx';
+import PrivateEvidenceRequests from './components/PrivateEvidenceRequests.jsx';
 import SemanticRulesManager from './components/SemanticRulesManager.jsx';
 import IngestionModal from './components/IngestionModal.jsx';
 import ArchitectureModal from './components/ArchitectureModal.jsx';
@@ -352,7 +353,7 @@ function AppContent({ isClerkConfigured = false, clerkUser = null, getToken = nu
             <div className="mt-4 tl-panel overflow-hidden">
               {!isCurrentOwner && <p className="p-5 text-sm text-[#6d665d]" role="status">{canUsePrivate ? 'Loading the current account’s evidence.' : 'Private review requires sign-in.'}</p>}
               {isCurrentOwner && activeView === 'query' && <><QueryConsole onRunQuery={handleRunQuery} isLoading={isQuerying} progressMessage={pipelineStatus} activeWorkspace={activeWorkspace} />{queryResult && <div id="private-evidence-result"><AnswerContractPanel data={queryResult} onFocusGraph={handleFocusGraphClaim} /></div>}{(isQuerying || queryResult) && <details className="tl-execution-record"><summary>Verification path and routing details</summary><SpecialistCanvas isExecuting={isQuerying} activePlanTrace={queryResult?.plan_trace || []} intent={queryResult?.intent} latencyMs={queryResult?.latency_ms} /></details>}</>}
-              {isCurrentOwner && activeView === 'documents' && <DocumentLibrary documents={workspaceDocuments} activeWorkspace={activeWorkspace} />}
+              {isCurrentOwner && activeView === 'documents' && <><DocumentLibrary documents={workspaceDocuments} activeWorkspace={activeWorkspace} />{activeWorkspace?.id && <PrivateEvidenceRequests key={ownerKey+':'+activeWorkspace.id} workspace={activeWorkspace} documents={workspaceDocuments} ownerKey={ownerKey}/>}</>}
               {isCurrentOwner && activeView === 'health' && <HealthAuditDashboard healthData={healthData} discoveries={discoveries} activeWorkspace={activeWorkspace} />}
               {isCurrentOwner && activeView === 'graph' && <KnowledgeMap workspace={activeWorkspace} graph={graphData} graphLoading={graphLoading} graphError={graphError} timelineData={timelineData} entitiesData={entitiesData} focusNodeId={graphFocusNodeId} onFocusHandled={() => setGraphFocusNodeId(null)} onAskNode={handleAskGraphNode} />}
               {isCurrentOwner && activeView === 'rules' && <SemanticRulesManager rules={rules} onAddRule={handleAddRule} activeWorkspace={activeWorkspace} />}
