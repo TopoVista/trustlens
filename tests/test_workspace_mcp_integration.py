@@ -111,3 +111,22 @@ class Integration(unittest.TestCase):
         self.assertEqual(r.confirm(KEY,"gmail",self.j,TICKET,1,p["review_digest"])["state"],"uncertain")
         r2=SyntheticWorkspaceIntegration(self.o,dropped,now=lambda:100)
         with self.assertRaises(Unavailable):r2.preview(KEY,"gmail",self.j,TICKET,1)
+
+    def test_reconnect_disconnect_state_lifecycle(self):
+        self.assertEqual(self.o.status(KEY,"gmail")["phase"],"disconnected")
+        old=parse_qs(urlparse(self.o.start(KEY,"gmail")).query)
+        self.assertEqual(self.o.status(KEY,"gmail")["phase"],"pending")
+        self.o.disconnect(KEY,"gmail")
+        self.assertEqual(self.o.status(KEY,"gmail")["phase"],"disconnected")
+        new=parse_qs(urlparse(self.o.start(KEY,"gmail")).query)
+        self.assertNotEqual(old["state"],new["state"])
+        with self.assertRaises(Unavailable):self.o.complete(KEY,"gmail",old["state"][0],"fixture-code")
+        self.f.expected=new
+        link=self.o.complete(KEY,"gmail",new["state"][0],"fixture-code")
+        self.assertEqual(self.o.status(KEY,"gmail")["phase"],"review")
+        self.o.confirm(KEY,"gmail",link["link_review_id"])
+        self.assertEqual(self.o.status(KEY,"gmail")["phase"],"linked")
+        self.assertFalse(self.o.status(KEY,"gmail")["live_connected"])
+        self.o.disconnect(KEY,"gmail")
+        self.assertEqual(self.o.status(KEY,"gmail")["phase"],"disconnected")
+        with self.assertRaises(Unavailable):self.o.identity(KEY,"gmail")

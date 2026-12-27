@@ -3,6 +3,7 @@ import {CalendarDays,CheckCircle2,Download,FileCheck2,LoaderCircle,RefreshCw} fr
 import {evidenceRequestFetch} from '../api.js';
 import {agenda,agendaViews,agendaDueLabel,localAgendaToday,requestCalendarFile,validAgendaDate} from '../utils/requestAgenda.js';
 import './privateEvidenceRequests.css';
+import WorkspaceMCPReview from './WorkspaceMCPReview.jsx';
 import GoogleCalendarHandoff from './GoogleCalendarHandoff.jsx';
 
 const labels={OPEN:'Awaiting response',REPLY_RECORDED:'Unverified reply recorded',CLOSED_REVIEWED:'Review closed'};
@@ -94,6 +95,7 @@ export default function PrivateEvidenceRequests({workspace,documents,ownerKey}) 
       {selected.freshness==='current'&&selected.state==='OPEN'&&<><label>Unverified reply summary<textarea rows={4} maxLength={1000} value={summary} onChange={e=>setSummary(e.target.value)} disabled={busy} placeholder="Summarize the source response; do not paste credentials or unrelated personal details."/></label><ActionButton operation="record_reply" active={operation} className="tl-primary" disabled={busy||summary.trim().length<10} onClick={()=>transition('record_reply')} icon={FileCheck2} label="Record for review" busyLabel="Recording…"/></>}
       {selected.freshness==='current'&&selected.state==='REPLY_RECORDED'&&<ActionButton operation="close_review" active={operation} disabled={busy} onClick={()=>transition('close_review')} icon={FileCheck2} label="Close review record" busyLabel="Closing…"/>}
       <GoogleCalendarHandoff key={ownerKey+':'+workspace.id+':'+selected.id+':'+selected.row_version} workspaceId={workspace.id} ownerKey={ownerKey} ticket={selected} eligible={eligible}/>
+      <WorkspaceMCPReview key={'mcp:'+ownerKey+':'+workspace.id+':'+selected.id+':'+selected.row_version} workspaceId={workspace.id} ownerKey={ownerKey} ticket={selected}/>
       {eligible&&<div className="per-calendar"><button type="button" className="tl-secondary" disabled={busy} onClick={()=>setCalendarReview(selected)}><CalendarDays size={14}/> Prepare calendar file</button>
         {calendarReview===selected&&<div className="per-calendar-confirm"><p><strong>Tentative all-day follow-up: {selected.due_date}.</strong></p><p>Only a generic reminder title, request ID and date are exported. No question, source text, reply or owner label. Import it yourself; no calendar is updated here.</p><ActionButton operation="calendar" active={operation} className="tl-primary" disabled={busy} onClick={downloadCalendar} icon={CalendarDays} label="Confirm &amp; download .ics" busyLabel="Preparing file…"/><button type="button" className="tl-secondary" disabled={busy} onClick={()=>setCalendarReview(null)}>Cancel</button></div>}</div>}
       <p className="per-muted">Recording or closing a request does not approve the evidence, change source documents, or send messages.</p>

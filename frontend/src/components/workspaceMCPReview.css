@@ -1,0 +1,20 @@
+.wmcp{margin-block:1.1rem;padding-block:1rem;border-block-start:1px solid var(--border,#d3d0cb);display:grid;gap:.75rem;min-width:0}
+.wmcp-heading{display:flex;align-items:flex-start;gap:.6rem;color:inherit}
+.wmcp-heading svg{margin-top:.15rem;flex:none}
+.wmcp-heading h4,.wmcp-review h5{font-size:.9rem;line-height:1.4;margin:0;font-weight:650}
+.wmcp-status,.wmcp-note{font-size:.8rem;line-height:1.55;margin:0;max-width:64ch;overflow-wrap:anywhere;color:inherit}
+.wmcp-status{font-weight:550}
+.wmcp-tabs,.wmcp-actions{display:flex;flex-wrap:wrap;gap:.5rem}
+.wmcp-tabs button{display:inline-flex;gap:.4rem;align-items:center;min-height:2.6rem}
+.wmcp-tabs button[aria-pressed=true]{font-weight:650;outline:1px solid currentColor;outline-offset:-2px}
+.wmcp button:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.wmcp-review{padding:.85rem;border:1px solid var(--border,#d3d0cb);border-radius:12px;display:grid;gap:.6rem;min-width:0}
+.wmcp-review dl{margin:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:.35rem .85rem;font-size:.8rem}
+.wmcp-review dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.wmcp-review dt{font-weight:600;overflow-wrap:anywhere}
+.wmcp-review p{margin:0;font-size:.85rem;line-height:1.55;overflow-wrap:anywhere}
+.wmcp-provider-text{white-space:pre-wrap}
+.wmcp-times{display:grid;gap:.5rem}
+.wmcp-times label{display:grid;gap:.3rem;font-size:.8rem;min-width:0}
+.wmcp-times input{width:100%;min-width:0;font:inherit;color:inherit}
+@media(max-width:440px){.wmcp-review dl{grid-template-columns:1fr}.wmcp-review dd{margin-block-end:.35rem}}

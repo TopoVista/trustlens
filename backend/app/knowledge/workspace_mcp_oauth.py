@@ -40,6 +40,15 @@ class SyntheticOAuth:
                 if val["expires"] <= self.now():
                     records.pop(key, None)
 
+    def status(self,key,service):
+        with self.lock:
+            self._purge()
+            k=(*key,service)
+            phase=("linked" if k in self.linked else "review" if k in self.review else
+                   "pending" if k in self.pending else "disconnected")
+            return {"phase":phase,"fixture_ready":True,"configured":False,
+                    "mode":"synthetic fixture","live_connected":False}
+
     def start(self, key, service):
         if service not in SERVICES or len(key) != 3 or not all(key):
             raise Unavailable("Invalid owner session or service")

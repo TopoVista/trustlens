@@ -72,8 +72,9 @@ class Respond(BaseModel):
 
 @router.get("")
 def status(workspace_id:str,service:Service,user:AuthUser=Depends(get_current_user),ctx:UserKnowledgeContext=Depends(get_current_user_context),r=Depends(runtime)):
-    _key(workspace_id,user,ctx)
-    return {"live_connected":False,"configured":False,"mode":"disabled" if r is None else "synthetic fixture"}
+    key=_key(workspace_id,user,ctx)
+    if r is None:return {"live_connected":False,"configured":False,"mode":"disabled"}
+    return _call(r.oauth.status,key,service)
 
 @router.post("/authorize")
 def authorize(workspace_id:str,service:Service,body:OptIn,user:AuthUser=Depends(get_current_user),ctx:UserKnowledgeContext=Depends(get_current_user_context),r=Depends(runtime)):
