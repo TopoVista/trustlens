@@ -73,7 +73,7 @@ jobs:
           PYTHONPATH: backend
         run: python backend/scripts/check_evidence_requests_postgres.py
   decision-register-browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
