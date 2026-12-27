@@ -4,6 +4,7 @@ import {investigate,SAMPLE,LIMIT} from './engine.js';
 import {BRIEFS,makeInquiry,REVIEW_OPTIONS,EMPTY_REVIEW,makeDecisionDossier,reviewProgress,decisionSummary} from './decisionDossier.js';
 import FollowupPlan from './FollowupPlan.jsx';
 import DecisionMemo from './DecisionMemo.jsx';
+import EvidenceHandoff from './EvidenceHandoff.jsx';
 import SourceRevisionDesk from './SourceRevisionDesk.jsx';
 import {captureBaseline,REVISION_EXAMPLE} from './sourceRevision.js';
 import './research.css';
@@ -17,9 +18,9 @@ function fileDownload(data,filename='trustlens-investigation.json',type='applica
 export default function ResearchDesk({onPrivateWorkspace}){
  const [documents,setDocuments]=useState(empty),[question,setQuestion]=useState(''),[result,setResult]=useState(null),[error,setError]=useState(''),[selected,setSelected]=useState(1),[citation,setCitation]=useState(null),[synthetic,setSynthetic]=useState(false),[busy,setBusy]=useState(false),[expanded,setExpanded]=useState(0);
  const [brief,setBrief]=useState('service'),[subject,setSubject]=useState(''),[reviews,setReviews]=useState({});
- const [runId,setRunId]=useState(0),[revisionDesk,setRevisionDesk]=useState(null);
+ const [runId,setRunId]=useState(0),[revisionDesk,setRevisionDesk]=useState(null),[ticket,setTicket]=useState(null);
  const revision=useRef(0),focus=useRef(null);
- function invalidate(){revision.current++;setReviews({});setResult(null);setCitation(null);setError('');setSynthetic(false)}
+ function invalidate(){setTicket(null);revision.current++;setReviews({});setResult(null);setCitation(null);setError('');setSynthetic(false)}
  function editDoc(i,key,value){invalidate();setDocuments(d=>d.map((doc,n)=>n===i?{...doc,[key]:value}:doc))}
  function remove(i){invalidate();setDocuments(d=>d.filter((_,n)=>n!==i));setExpanded(null)}
  function add(){invalidate();setExpanded(documents.length);setDocuments(d=>[...d,{title:'Source '+(d.length+1),text:''}])}
@@ -32,10 +33,11 @@ export default function ResearchDesk({onPrivateWorkspace}){
    const loaded=await Promise.all(files.map(async f=>({title:f.name.slice(0,160),text:await f.text()})));
    if(token!==revision.current)return;
    if(loaded.some(d=>!d.text.trim()||d.text.length>LIMIT.source)||[...active,...loaded].reduce((n,d)=>n+d.text.length,0)>LIMIT.characters)throw Error('Each source may contain up to 40,000 characters; total limit 180,000.');
-   setDocuments([...active,...loaded]);setExpanded(null);setReviews({});setResult(null);setCitation(null);setSynthetic(false);
+   setTicket(null);setDocuments([...active,...loaded]);setExpanded(null);setReviews({});setResult(null);setCitation(null);setSynthetic(false);
   }catch(err){if(token===revision.current)setError(err.message)}finally{setBusy(false)}
  }
- function execute(d,q,sample=false){
+ function execute(d,q,sample=false,retainedTicket=null){
+  setTicket(retainedTicket);
   setError('');setResult(null);setCitation(null);setReviews({});
   try{const next=investigate(d,q);setRunId(id=>id+1);setResult(next);setSelected(1);setSynthetic(sample);requestAnimationFrame(()=>{focus.current?.focus({preventScroll:true});if(window.innerWidth<720)focus.current?.closest('.research-result')?.scrollIntoView({block:'start',behavior:'auto'})});}
   catch(err){setError(err.message)}
@@ -86,7 +88,8 @@ export default function ResearchDesk({onPrivateWorkspace}){
          <p className="research-small">Counts describe the local retrieval outcome, not factual accuracy or certainty. No generative model is connected in this mode.</p>
          <section className="research-dossier-controls" aria-label="Human review progress"><div><strong>{progress.reviewed} / {progress.total} questions marked · {progress.followups} follow-ups or escalations</strong><p>Review is a human annotation, not a source verification or approval. Export contains source excerpts and notes; check confidentiality before sharing.</p></div><div className="research-actions"><button className="research-secondary" type="button" onClick={()=>exportDecision(false)}>Decision JSON</button><button className="research-secondary" type="button" onClick={()=>exportDecision(true)}>Copy-ready text file</button></div></section>
          {progress.followups>0&&<details className="research-followups"><summary>Open follow-up list ({progress.followups})</summary><ul>{result.facets.filter(f=>['followup','blocked'].includes(reviews[f.id]?.disposition)).map(f=><li key={f.id}><button type="button" className="research-link" onClick={()=>{setSelected(f.id);setCitation(null)}}>Q{f.id}: {f.question}</button><span>{reviews[f.id].owner||'Unassigned'} · {reviews[f.id].action||'Next action not recorded'}</span></li>)}</ul></details>}
-         <FollowupPlan key={runId} result={result} reviews={reviews} synthetic={synthetic} onDownload={fileDownload} onQuestion={goQuestion}/>
+         <EvidenceHandoff key={"handoff-"+runId} result={result} documents={documents} ticket={ticket} onTicket={setTicket} synthetic={synthetic} onDownload={fileDownload} onApply={next=>{revision.current++;setDocuments(next.documents);setExpanded(null);execute(next.documents,question,synthetic,next.ticket)}}/>
+         <FollowupPlan key={"plan-"+runId} result={result} reviews={reviews} synthetic={synthetic} onDownload={fileDownload} onQuestion={goQuestion}/>
          <nav className="research-facets" aria-label="Subquestions">{result.facets.map(f=><button type="button" key={f.id} aria-pressed={selected===f.id} onClick={()=>{setSelected(f.id);setCitation(null)}}><span>Q{f.id}</span><strong>{f.question}</strong><small className={'research-status '+f.status}>{statusLabels[f.status]}</small></button>)}</nav>
          {facet&&<article className="research-detail"><div className="research-evidence-body">
            <div className="research-detail-heading"><div><h3 id="research-active-question" tabIndex={-1}>{facet.question}?</h3></div><span className={'research-status '+facet.status}>{statusLabels[facet.status]}</span></div>
