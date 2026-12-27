@@ -260,6 +260,27 @@ def _apply_schema(conn) -> None:
     )
     """)
 
+    # Append-only decisions; one human decision per reviewed request.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS decision_records (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        ticket_id TEXT NOT NULL REFERENCES evidence_requests(id) ON DELETE CASCADE,
+        request_version INTEGER NOT NULL,
+        source_id TEXT NOT NULL,
+        source_revision TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK(outcome IN ('PROCEED','HOLD','STOP')),
+        rationale TEXT NOT NULL,
+        next_action TEXT NOT NULL,
+        responsible_label TEXT NOT NULL,
+        review_date TEXT NOT NULL,
+        create_hash TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(workspace_id, ticket_id)
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_decision_records_workspace ON decision_records(workspace_id,created_at)")
+
     # 3. Document Chunks (Precise passage coordinates)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS chunks (

@@ -17,6 +17,7 @@ from app.knowledge.db import ensure_schema,get_db_connection
 from app.knowledge.repository import KnowledgeRepository
 from app.knowledge.evidence_requests import EvidenceRequests,RequestConflict,RequestNotFound
 from app.knowledge.google_calendar import CalendarHandoff
+from app.knowledge.decision_register import DecisionRegister
 
 def must_reject(exc,fn,*args):
     try:
@@ -61,6 +62,22 @@ tickets.create(workspace,owner,fresh_id,source,rev2,"Review revised policy excep
 tickets.transition(workspace,owner,fresh_id,str(uuid4()),1,"record_reply","New synthetic reply needs review.")
 closed=tickets.transition(workspace,owner,fresh_id,str(uuid4()),2,"close_review","")
 assert closed["state"]=="CLOSED_REVIEWED" and closed["row_version"]==3
+# Decision records are human confirmation only and reference the exact closed review.
+register=DecisionRegister()
+assert register.review(workspace,owner,fresh_id)["row_version"]==3
+decision_id=str(uuid4())
+decision_args=(workspace,owner,decision_id,fresh_id,3,rev2,"HOLD",
+               "Await independent assurance.","Ask Operations to confirm controls.",
+               "Operations","2027-01-08")
+def record_decision():
+    return DecisionRegister().create_decision(*decision_args)
+with ThreadPoolExecutor(max_workers=2) as pool:
+    recorded=list(pool.map(lambda _:record_decision(),range(2)))
+assert sorted(r["replayed"] for r in recorded)==[False,True]
+assert DecisionRegister().list_decisions(workspace,owner)[0]["id"]==decision_id
+assert register.inspect_decision(workspace,owner,decision_id)["freshness"]=="current"
+must_reject(RequestNotFound,register.inspect_decision,workspace,"other_synthetic_user",decision_id)
+must_reject(RequestConflict,register.create_decision,workspace,owner,str(uuid4()),*decision_args[3:])
 # Calendar reservations use the same durable, workspace-locked transaction.
 # Synthetic provider only; no HTTP, credentials, or actual external effects.
 class FakeCalendar:
@@ -98,4 +115,6 @@ print("Disposable PostgreSQL: Calendar owner scope, exact preview, concurrent re
 with get_db_connection() as conn:
     conn.execute("DELETE FROM documents WHERE workspace_id=? AND id=?",(workspace,source))
 assert tickets.inspect(workspace,owner,fresh_id)["freshness"]=="source_unavailable"
+assert register.inspect_decision(workspace,owner,decision_id)["freshness"]=="revisit_required"
+print("Disposable PostgreSQL: decision record, replay, isolation and stale-source gates passed.")
 print("Disposable PostgreSQL: owner scope, reopen, concurrency, replay, stale revision, explicit review and source deletion passed.")
