@@ -23,13 +23,12 @@ test('review composer has a matching accessible question label and native submit
   assert.match(html,/<button type="submit"[^>]*disabled=""[^>]*>Review evidence/);
   assert.match(html,/Local retrieval · no external model calls/);
   assert.match(html,/Find a contradiction/);
-  assert.match(html,/Dictate locally/);
-  assert.match(html,/On-device dictation unavailable; type instead/);
+  assert.doesNotMatch(html,/dictation|dictate|microphone/i);
 });
 test('no workspace leaves all review controls disabled',()=>{
   const html=render(QueryConsole,{});
   assert.match(html,/<textarea[^>]*disabled=""/);
-  assert.equal((html.match(/<button[^>]*disabled=""/g)||[]).length,6);
+  assert.equal((html.match(/<button[^>]*disabled=""/g)||[]).length,5);
 });
 test('source record preserves title, exact identifier, authority and truthful unknown status',()=>{
   const html=render(DocumentLibrary,{activeWorkspace:{name:'Synthetic'},documents:[{id:'sample-123',title:'Travel Policy',authority_level:'OFFICIAL'}]});
